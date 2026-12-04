@@ -22,6 +22,10 @@ if (args is ["--diagnose-awdl"])
 }
 
 const long maxUploadBytes = 100L * 1024 * 1024;
+#if OPENDROP_DESKTOP
+var quickBackground = args.Length > 0 && args[0] == "--quick-background";
+if (quickBackground) args = args[1..];
+#endif
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,
@@ -31,6 +35,9 @@ var settings = builder.Configuration.GetSection("OpenDrop");
 var port = settings.GetValue("Port", 5180);
 if (port is < 1024 or > 65535)
     throw new InvalidOperationException("OpenDrop:Port muss zwischen 1024 und 65535 liegen.");
+#if OPENDROP_DESKTOP
+if (quickBackground && await QuickVisibility.TrySendAsync(port)) return;
+#endif
 
 var localUrl = $"http://127.0.0.1:{port}";
 var transferUrl = localUrl;
@@ -88,14 +95,17 @@ builder.WebHost.ConfigureKestrel(server =>
 
 var inbox = Path.GetFullPath(settings["Inbox"] ?? WindowsDownloads.GetPath());
 var store = new Inbox(inbox);
-var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-var tokenBytes = Encoding.ASCII.GetBytes(token);
-var expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
-var invitation = $"{(appOnlyTls ? localUrl : transferUrl)}/#pair={token}";
-var windowsInvitation = appOnlyTls
-    ? $"{transferUrl}/#pair={token}&pin={certificate!.GetCertHashString(HashAlgorithmName.SHA256)}"
-    : invitation;
-var qr = PngByteQRCodeHelper.GetQRCode(invitation, QRCodeGenerator.ECCLevel.Q, 6);
+Invitation CreateInvitation()
+{
+    var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    var url = $"{(appOnlyTls ? localUrl : transferUrl)}/#pair={token}";
+    var desktopUrl = appOnlyTls
+        ? $"{transferUrl}/#pair={token}&pin={certificate!.GetCertHashString(HashAlgorithmName.SHA256)}"
+        : url;
+    return new(url, desktopUrl, Encoding.ASCII.GetBytes(token), DateTimeOffset.UtcNow.AddMinutes(15),
+        Guid.NewGuid(), PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.Q, 6));
+}
+var activeInvitation = CreateInvitation();
 using var uploadSlot = new SemaphoreSlim(1);
 var certificatePin = appOnlyTls ? certificate!.GetCertHashString(HashAlgorithmName.SHA256) : null;
 var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
@@ -103,7 +113,7 @@ var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
 var friends = new FriendBook(friendDirectory);
 var nearby = new NearbyDevices(lanAddress is null ? null : transferUrl, certificatePin, friends);
 var connections = new ConnectionRequests(certificatePin, transferUrl, friends);
-var quickVisibility = new QuickVisibility(nearby, connections, friendDirectory);
+var quickVisibility = new QuickVisibility(nearby, connections, friendDirectory, port);
 builder.Services.AddHostedService<NearbyDevices>(_ => nearby);
 #if OPENDROP_DESKTOP
 builder.Services.AddHostedService<QuickVisibility>(_ => quickVisibility);
@@ -145,9 +155,24 @@ app.UseStaticFiles();
 app.MapGet("/owner", (HttpContext context) =>
     IsOwner(context) ? Results.File(Path.Combine(app.Environment.ContentRootPath, "owner.html"),
         "text/html; charset=utf-8") : Results.NotFound());
-app.MapGet("/owner/invitation", (HttpContext context) => IsOwner(context)
-    ? Results.Ok(new { invitation, windowsInvitation = appOnlyTls && !nearby.IsVisible ? null : windowsInvitation, appOnlyTls, expiresAt, inbox, receipts = store.RecentReceipts() })
-    : Results.NotFound());
+app.MapGet("/owner/invitation", (HttpContext context) =>
+{
+    if (!IsOwner(context)) return Results.NotFound();
+    var current = Volatile.Read(ref activeInvitation);
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(new
+    {
+        invitation = current.Url,
+        windowsInvitation = appOnlyTls && !nearby.IsVisible ? null : current.DesktopUrl,
+        appOnlyTls, current.ExpiresAt, current.Generation, inbox, receipts = store.RecentReceipts()
+    });
+});
+app.MapPost("/owner/invitation/renew", (HttpContext context) =>
+{
+    if (!IsOwnerAction(context)) return Results.NotFound();
+    Volatile.Write(ref activeInvitation, CreateInvitation());
+    return Results.NoContent();
+});
 app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))
     : Results.NotFound());
@@ -228,9 +253,12 @@ app.MapPost("/peer/request/status", (HttpContext context, OfferProof offer) =>
     Guid.TryParseExact(offer.Id, "N", out _)
         ? Results.Ok(connections.Status(address, offer.Id, offer.Secret)) : Results.NotFound());
 
-app.MapGet("/owner/qr.png", (HttpContext context) => IsOwner(context)
-    ? Results.File(qr, "image/png")
-    : Results.NotFound());
+app.MapGet("/owner/qr.png", (HttpContext context) =>
+{
+    if (!IsOwner(context)) return Results.NotFound();
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.File(Volatile.Read(ref activeInvitation).Qr, "image/png");
+});
 
 app.MapPost("/api/upload", async (HttpContext context) =>
 {
@@ -239,12 +267,13 @@ app.MapPost("/api/upload", async (HttpContext context) =>
     var approved = request.IsHttps && connections.AllowsUpload(context.Connection.RemoteIpAddress, authorization);
     if (appOnlyTls && request.IsHttps && !nearby.IsVisible && !approved)
         return Results.Problem("In diesem Modus ist eine bestätigte Freundesanfrage nötig.", statusCode: 401);
+    var current = Volatile.Read(ref activeInvitation);
     if (!approved &&
-        (DateTimeOffset.UtcNow >= expiresAt ||
-        authorization.Length != 7 + tokenBytes.Length ||
+        (DateTimeOffset.UtcNow >= current.ExpiresAt ||
+        authorization.Length != 7 + current.TokenBytes.Length ||
         !authorization.StartsWith("Bearer ", StringComparison.Ordinal) ||
         !CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(authorization[7..]), tokenBytes)))
+            Encoding.UTF8.GetBytes(authorization[7..]), current.TokenBytes)))
         return Results.Problem("Die Einladung fehlt oder ist abgelaufen.", statusCode: 401);
 
     if (!string.Equals(request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
@@ -310,11 +339,20 @@ try
     }
     catch (Exception error)
     {
+        if (quickBackground)
+        {
+            // A second launch may have won the race to start Kestrel.
+            await QuickVisibility.TrySendAsync(port);
+            return;
+        }
         await DesktopWindow.ShowAsync(localUrl + "/owner", "Der Empfangsserver konnte nicht starten: " + error.Message);
         return;
     }
 
-    var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner", transferUrl: transferUrl);
+    if (port == 5180) DesktopWindow.RememberQuickLaunch();
+    if (quickBackground) quickVisibility.Toggle();
+    var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
+        transferUrl: transferUrl, startHidden: quickBackground);
     await app.StopAsync();
     if (restartExecutable is not null)
     {
@@ -353,3 +391,5 @@ static bool IsOwner(HttpContext context) =>
     IPAddress.IsLoopback(remote);
 
 internal sealed record QuickMode(string Mode);
+internal sealed record Invitation(string Url, string DesktopUrl, byte[] TokenBytes,
+    DateTimeOffset ExpiresAt, Guid Generation, byte[] Qr);

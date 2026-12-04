@@ -85,4 +85,17 @@ receipts = json.loads(dashboard)["receipts"]
 assert len(receipts) == 3
 assert len({entry["storedName"] for entry in receipts}) == 3
 assert len(list(inbox.iterdir())) == 3
-print("OK: pages, QR, host check, pairing, upload integrity, duplicates, limits, concurrency, abort cleanup, receipts")
+assert request("POST", "/owner/invitation/renew")[0] == 404
+assert request("POST", "/owner/invitation/renew", headers={"X-OpenDrop-UI": "nearby"})[0] == 204
+code, renewed_qr = request("GET", "/owner/qr.png")
+assert code == 200 and renewed_qr.startswith(b"\x89PNG\r\n\x1a\n") and renewed_qr != png
+code, renewed_invitation = request("GET", "/owner/invitation")
+assert code == 200
+renewed = json.loads(renewed_invitation)
+assert renewed["generation"] != info["generation"]
+assert renewed["expiresAt"] > info["expiresAt"]
+assert request("POST", url, payload, headers)[0] == 401
+renewed_token = urllib.parse.parse_qs(urllib.parse.urlsplit(renewed["invitation"]).fragment)["pair"][0]
+renewed_headers = {**headers, "Authorization": f"Bearer {renewed_token}"}
+assert request("POST", url, payload, renewed_headers)[0] == 201
+print("OK: pages, QR and renewal, host check, pairing, upload integrity, duplicates, limits, concurrency, abort cleanup, receipts")

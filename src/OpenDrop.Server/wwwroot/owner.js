@@ -3,12 +3,19 @@ const invite = document.querySelector('#invite');
 const qr = document.querySelector('#qr');
 const receipts = document.querySelector('#receipts');
 let lastReceipts = '';
+let refreshTimer;
+let refreshSequence = 0;
+const renewInvite = document.querySelector('#renew-invite');
+const renewStatus = document.querySelector('#renew-status');
 
 async function refresh() {
+  clearTimeout(refreshTimer);
+  const sequence = ++refreshSequence;
   try {
     const response = await fetch('/owner/invitation');
     if (!response.ok) throw new Error();
     const data = await response.json();
+    if (sequence !== refreshSequence) return;
     const expired = Date.parse(data.expiresAt) <= Date.now();
     invite.href = data.invitation;
     invite.hidden = qr.hidden = expired;
@@ -16,7 +23,8 @@ async function refresh() {
     copy.hidden = expired || !data.windowsInvitation;
     copy.dataset.invitation = data.windowsInvitation ?? '';
     copy.textContent = data.appOnlyTls ? 'Windows-Einladung kopieren' : 'Einladungslink kopieren';
-    if (!expired && !qr.hasAttribute('src')) qr.src = '/owner/qr.png';
+    const qrUrl = '/owner/qr.png?v=' + encodeURIComponent(data.generation);
+    if (!expired && qr.getAttribute('src') !== qrUrl) qr.src = qrUrl;
     if (window.chrome?.webview) {
       invite.removeAttribute('target');
       invite.textContent = 'Einladung hier öffnen';
@@ -25,7 +33,7 @@ async function refresh() {
     const expiry = new Date(data.expiresAt).toLocaleTimeString();
     const localOnly = new URL(data.invitation).hostname === '127.0.0.1';
     status.textContent = expired
-      ? 'Einladung abgelaufen. Starte den Server neu, um eine neue zu erstellen.'
+      ? 'Einladung abgelaufen. Erneuere den QR-Code für eine neue Einladung.'
       : localOnly
         ? (data.appOnlyTls
             ? 'Für Windows-Übertragungen die WLAN-Sichtbarkeit einschalten und die Windows-Einladung kopieren. Gültig bis ' + expiry + '.'
@@ -45,13 +53,32 @@ async function refresh() {
       lastReceipts = snapshot;
     }
   } catch {
+    if (sequence !== refreshSequence) return;
     invite.hidden = qr.hidden = true;
     document.querySelector('#copy-invite').hidden = true;
     status.textContent = 'Der Empfangsserver ist momentan nicht erreichbar.';
   } finally {
-    window.setTimeout(refresh, 2500);
+    if (sequence === refreshSequence) refreshTimer = window.setTimeout(refresh, 2500);
   }
 }
+
+renewInvite.addEventListener('click', async () => {
+  renewInvite.disabled = true;
+  renewStatus.textContent = '';
+  try {
+    const response = await fetch('/owner/invitation/renew', {
+      method: 'POST',
+      headers: { 'X-OpenDrop-UI': 'nearby' }
+    });
+    if (!response.ok) throw new Error();
+    await refresh();
+    renewStatus.textContent = 'Neue Einladung erstellt.';
+  } catch {
+    renewStatus.textContent = 'Der QR-Code konnte nicht erneuert werden.';
+  } finally {
+    renewInvite.disabled = false;
+  }
+});
 
 refresh();
 

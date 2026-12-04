@@ -123,14 +123,17 @@ laufen. Wähle unter **Geräte in der Nähe** den Modus **Nur Freunde** oder
 **Geräte im WLAN**. Der Schalter aktiviert diesen Modus oder schaltet die
 Sichtbarkeit wieder aus.
 
-1. Entpacke das Paket und führe im entpackten Ordner `.\WinA-Verknuepfung.ps1`
-   aus. Das Skript registriert den OpenDrop-Aufruf für dein Windows-Konto.
-2. Ersetze den Inhalt von `mod.wh.cpp` im vorhandenen Windhawk-Mod durch
+1. Ersetze den Inhalt von `mod.wh.cpp` im vorhandenen Windhawk-Mod durch
    `OpenDrop-QuickSettings.wh.cpp` und kompiliere mit **Strg+B**.
-3. Öffne **Win+A** und wähle **OpenDrop · Sichtbarkeit**.
+2. Öffne OpenDrop ab Version 1.6.2 einmal regulär. Danach kann Mod-Version 0.7
+   OpenDrop bei Bedarf im Hintergrund starten. Öffne **Win+A** und wähle
+   **OpenDrop · Sichtbarkeit**. Ein Klick schaltet den in der App eingestellten
+   Modus ein oder aus. Das OpenDrop-Fenster bleibt dabei geschlossen.
 
-Zum Entfernen deaktiviere den Mod und führe `.\WinA-Verknuepfung.ps1 -Remove`
-aus. Windows-Updates können den Aufbau des Schnellmenüs ändern.
+Zum Entfernen deaktiviere den Mod. Falls du die URL-Verknüpfung für Version
+0.5 eingerichtet hast, kannst du sie mit `.\WinA-Verknuepfung.ps1 -Remove`
+aus der damaligen Installation entfernen. Windows-Updates können den Aufbau
+des Schnellmenüs ändern.
 
 ## AWDL-Diagnose unter Windows
 

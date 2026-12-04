@@ -248,7 +248,24 @@ internal sealed class DesktopWindow : Form
         FormClosed += (_, _) => closed.Cancel();
     }
 
-    public static Task<string?> ShowAsync(string url, string? startupError = null, string? transferUrl = null)
+    public static void RememberQuickLaunch()
+    {
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenDropWindows");
+        var path = Path.Combine(directory, "quick-launch-path.txt");
+        var temporary = path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(temporary, Application.ExecutablePath, new System.Text.UnicodeEncoding(false, false));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    public static Task<string?> ShowAsync(string url, string? startupError = null,
+        string? transferUrl = null, bool startHidden = false)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -258,7 +275,14 @@ internal sealed class DesktopWindow : Form
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 using var window = new DesktopWindow(url, startupError, transferUrl);
-                Application.Run(window);
+                if (startHidden)
+                {
+                    using var context = new ApplicationContext();
+                    window.FormClosed += (_, _) => context.ExitThread();
+                    _ = window.Handle;
+                    Application.Run(context);
+                }
+                else Application.Run(window);
                 completion.SetResult(window.restartExecutable);
             }
             catch (Exception error) { completion.SetException(error); }

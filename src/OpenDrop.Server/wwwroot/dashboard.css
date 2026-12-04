@@ -32,6 +32,7 @@ body.dashboard {
 .workspace .intro { margin: -.55rem 0 1.75rem; }
 .workspace a { color: var(--accent); text-underline-offset: .2em; }
 .workspace button { background: var(--accent); color: #22162e; }
+.workspace .secondary-button { background: #383549; color: var(--text); }
 .workspace button:disabled { opacity: .55; }
 .workspace :focus-visible { outline-color: var(--accent); }
 .card { padding: clamp(1rem, 2.5vw, 1.75rem); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface); }
