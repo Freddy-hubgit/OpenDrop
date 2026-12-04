@@ -125,10 +125,11 @@ Sichtbarkeit wieder aus.
 
 1. Ersetze den Inhalt von `mod.wh.cpp` im vorhandenen Windhawk-Mod durch
    `OpenDrop-QuickSettings.wh.cpp` und kompiliere mit **Strg+B**.
-2. Öffne OpenDrop ab Version 1.6.3 einmal regulär. Danach kann Mod-Version 0.8
+2. Öffne OpenDrop ab Version 1.6.4 einmal regulär. Danach kann Mod-Version 0.9
    OpenDrop bei Bedarf im Hintergrund starten. Öffne **Win+A** und wähle
    **OpenDrop · Sichtbarkeit**. Ein Klick schaltet den in der App eingestellten
    Modus ein oder aus. Das OpenDrop-Fenster bleibt dabei geschlossen.
+   Die Kachel leuchtet violett, wenn OpenDrop sichtbar ist.
    Ein normaler App-Start holt das Fenster der laufenden Version in den Vordergrund.
 
 Zum Entfernen deaktiviere den Mod. Falls du die URL-Verknüpfung für Version

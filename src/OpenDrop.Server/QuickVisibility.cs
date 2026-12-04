@@ -97,6 +97,8 @@ internal sealed class QuickVisibility : BackgroundService
                 var command = new byte[1];
                 if (await pipe.ReadAsync(command, timeout.Token) != 1) continue;
                 if (command[0] == 1) Toggle();
+                else if (command[0] == 4)
+                    await pipe.WriteAsync(new byte[] { (byte)(16 + nearby.QuickVisibilityState) }, timeout.Token);
                 else if (command[0] == 2)
                 {
                     var show = await showWindow.Task.WaitAsync(timeout.Token);

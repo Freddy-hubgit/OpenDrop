@@ -18,6 +18,15 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
     public bool IsVisible => (visibility & PublicVisibility) != 0;
     public bool FriendsVisible => (visibility & FriendVisibility) != 0;
     public bool IsDiscoverable => visibility != 0;
+    public byte QuickVisibilityState
+    {
+        get
+        {
+            var current = visibility;
+            if ((current & PublicVisibility) != 0) return 1;
+            return (current & FriendVisibility) != 0 ? (byte)2 : (byte)0;
+        }
+    }
 
     public void SetVisibility(bool enabled)
     {
