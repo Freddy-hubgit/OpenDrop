@@ -5,6 +5,22 @@ using System.Text;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using QRCoder;
 
+if (args is ["--quick-visibility", var command])
+{
+    await QuickVisibility.SendAsync(command);
+    return;
+}
+
+if (args is ["--diagnose-awdl"])
+{
+    var status = await AirDropStatus.ReadAsync(CancellationToken.None);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(status, new System.Text.Json.JsonSerializerOptions
+    {
+        WriteIndented = true
+    }));
+    return;
+}
+
 const long maxUploadBytes = 100L * 1024 * 1024;
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
@@ -87,7 +103,11 @@ var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
 var friends = new FriendBook(friendDirectory);
 var nearby = new NearbyDevices(lanAddress is null ? null : transferUrl, certificatePin, friends);
 var connections = new ConnectionRequests(certificatePin, transferUrl, friends);
+var quickVisibility = new QuickVisibility(nearby, connections, friendDirectory);
 builder.Services.AddHostedService<NearbyDevices>(_ => nearby);
+#if OPENDROP_DESKTOP
+builder.Services.AddHostedService<QuickVisibility>(_ => quickVisibility);
+#endif
 await using var app = builder.Build();
 
 app.Use(async (context, next) =>
@@ -128,12 +148,19 @@ app.MapGet("/owner", (HttpContext context) =>
 app.MapGet("/owner/invitation", (HttpContext context) => IsOwner(context)
     ? Results.Ok(new { invitation, windowsInvitation = appOnlyTls && !nearby.IsVisible ? null : windowsInvitation, appOnlyTls, expiresAt, inbox, receipts = store.RecentReceipts() })
     : Results.NotFound());
-app.MapGet("/owner/airdrop", (HttpContext context) => IsOwner(context)
-    ? Results.Ok(AirDropStatus.Read())
+app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
+    ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))
     : Results.NotFound());
 app.MapGet("/owner/nearby", (HttpContext context) => IsOwner(context)
     ? Results.Ok(nearby.Snapshot())
     : Results.NotFound());
+app.MapGet("/owner/quick-visibility", (HttpContext context) => IsOwner(context)
+    ? Results.Ok(new { mode = quickVisibility.Mode })
+    : Results.NotFound());
+app.MapPost("/owner/quick-visibility", (HttpContext context, QuickMode request) =>
+    IsOwnerAction(context) && quickVisibility.SetMode(request.Mode)
+        ? Results.Ok(new { mode = quickVisibility.Mode })
+        : Results.BadRequest());
 app.MapPost("/owner/nearby", (HttpContext context, NearbyVisibility visibility) =>
 {
     if (!IsOwner(context) || context.Request.Headers["X-OpenDrop-UI"] != "nearby")
@@ -324,3 +351,5 @@ static bool IsOwner(HttpContext context) =>
     !context.Request.IsHttps &&
     context.Connection.RemoteIpAddress is { } remote &&
     IPAddress.IsLoopback(remote);
+
+internal sealed record QuickMode(string Mode);

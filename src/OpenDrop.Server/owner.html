@@ -3,64 +3,106 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dateien empfangen · OpenDrop Windows</title>
+  <title>OpenDrop Windows</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
   <script src="/owner.js" defer></script>
   <script src="/nearby.js" defer></script>
   <script src="/requests.js" defer></script>
 </head>
 <body class="dashboard">
   <div class="workspace">
-    <aside aria-labelledby="nearby-heading">
-      <header>OpenDrop Windows</header>
-      <h2 id="nearby-heading">Geräte in der Nähe</h2>
-      <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
-      <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
-      <ul id="nearby-devices"></ul>
-      <h2>Freunde</h2>
-      <label class="visibility"><input id="friends-visible" type="checkbox"> Für Freunde sichtbar</label>
-      <p id="friends-status" role="status"></p>
-      <ul id="saved-friends"></ul>
-      <p id="request-status" role="status"></p>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">↓</span><span>OpenDrop<small>Windows</small></span></div>
+      <nav class="navigation" aria-label="App-Menü">
+        <button type="button" aria-controls="receive-view" aria-current="page"><span aria-hidden="true">↓</span>Empfangen</button>
+        <button type="button" aria-controls="devices-view"><span aria-hidden="true">◎</span>Geräte in der Nähe</button>
+        <button type="button" aria-controls="friends-view"><span aria-hidden="true">♡</span>Freunde</button>
+        <button type="button" aria-controls="history-view"><span aria-hidden="true">≡</span>Übertragungen</button>
+        <button type="button" aria-controls="diagnostics-view"><span aria-hidden="true">⌁</span>AirDrop-Diagnose</button>
+      </nav>
+    </aside>
+    <main>
+      <section id="receive-view" aria-labelledby="receive-heading">
+        <h1 id="receive-heading" tabindex="-1">Dateien empfangen</h1>
+        <p class="intro">Scanne den QR-Code mit dem sendenden Gerät oder teile den Einladungslink.</p>
+        <div class="receive-panel card">
+          <div class="qr-tile">
+            <img id="qr" alt="QR-Code für die Übertragung" width="224" height="224" hidden>
+          </div>
+          <div class="receive-info">
+            <h2>Einladung</h2>
+            <p id="status" role="status">Einladung wird geladen …</p>
+            <div class="actions">
+              <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
+              <a id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
+            </div>
+            <p id="copy-status" role="status"></p>
+          </div>
+        </div>
+        <div class="folder-card card">
+          <h2>Empfangsordner</h2>
+          <p id="folder"></p>
+        </div>
+      </section>
+      <section id="devices-view" aria-labelledby="nearby-heading" hidden>
+        <h1 id="nearby-heading" tabindex="-1">Geräte in der Nähe</h1>
+        <div class="card">
+          <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
+          <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
+        </div>
+        <div class="card folder-card">
+          <label for="quick-mode">Sichtbarkeit über den Win+A-Schalter</label>
+          <select id="quick-mode" disabled>
+            <option value="friends">Nur Freunde</option>
+            <option value="lan">Geräte im WLAN</option>
+          </select>
+          <p id="quick-mode-status" role="status"></p>
+        </div>
+        <ul id="nearby-devices"></ul>
+        <form id="connect-peer" class="card" hidden>
+          <label for="peer-invite">Einladung von <span id="peer-name"></span></label>
+          <input id="peer-invite" type="url" required placeholder="HTTPS-Einladungslink">
+          <button>Verbinden</button>
+          <p id="connect-status" role="status"></p>
+        </form>
+      </section>
+      <section id="friends-view" aria-labelledby="friends-heading" hidden>
+        <h1 id="friends-heading" tabindex="-1">Freunde</h1>
+        <div class="card">
+          <label class="visibility"><input id="friends-visible" type="checkbox"> Für Freunde sichtbar</label>
+          <p id="friends-status" role="status"></p>
+        </div>
+        <ul id="saved-friends"></ul>
+      </section>
+      <section id="history-view" aria-labelledby="history-heading" hidden>
+        <h1 id="history-heading" tabindex="-1">Letzte Übertragungen</h1>
+        <div class="card">
+          <p id="empty">Bisher wurden keine Dateien empfangen.</p>
+          <ul id="receipts"></ul>
+        </div>
+      </section>
+      <section id="diagnostics-view" aria-labelledby="diagnostics-heading" hidden>
+        <h1 id="diagnostics-heading" tabindex="-1">AirDrop-Diagnose</h1>
+        <div class="card">
+          <button id="check-airdrop" type="button">WLAN-Adapter prüfen</button>
+          <p id="airdrop-status" role="status"></p>
+          <ul id="airdrop-adapters"></ul>
+        </div>
+      </section>
+      <p id="request-status" class="request-status" role="status"></p>
       <dialog id="incoming-request" aria-labelledby="incoming-title">
         <h2 id="incoming-title">Verbindungsanfrage</h2>
         <p id="incoming-text"></p>
         <label id="friend-offer-label" class="visibility" hidden>
           <input id="friend-offer" type="checkbox"> Als Freund speichern
         </label>
-        <button id="request-accept" type="button">Annehmen</button>
-        <button id="request-decline" type="button">Ablehnen</button>
-      </dialog>
-      <form id="connect-peer" hidden>
-        <label for="peer-invite">Einladung von <span id="peer-name"></span></label>
-        <input id="peer-invite" type="url" required placeholder="HTTPS-Einladungslink">
-        <button>Verbinden</button>
-        <p id="connect-status" role="status"></p>
-      </form>
-    </aside>
-    <main>
-      <h1>Dateien empfangen</h1>
-      <p id="status" role="status">Einladung wird geladen …</p>
-      <section class="receive-panel" aria-label="Einladung und Empfangsordner">
-        <img id="qr" alt="QR-Code für die Übertragung" width="224" height="224" hidden>
-        <div>
-          <p><a id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a></p>
-          <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
-          <p id="copy-status" role="status"></p>
-          <h2>Empfangsordner</h2>
-          <p id="folder"></p>
+        <div class="actions">
+          <button id="request-accept" type="button">Annehmen</button>
+          <button id="request-decline" type="button">Ablehnen</button>
         </div>
-      </section>
-      <h2>Letzte Übertragungen</h2>
-      <p id="empty">Bisher wurden keine Dateien empfangen.</p>
-      <ul id="receipts"></ul>
-      <details>
-        <summary>AirDrop-Diagnose</summary>
-        <button id="check-airdrop" type="button">WLAN-Adapter prüfen</button>
-        <p id="airdrop-status" role="status"></p>
-        <ul id="airdrop-adapters"></ul>
-      </details>
+      </dialog>
     </main>
   </div>
 </body>

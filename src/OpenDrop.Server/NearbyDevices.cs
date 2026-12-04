@@ -10,24 +10,41 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
     private readonly string instance = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<IPAddress, Peer> nearby = new();
     private readonly ConcurrentDictionary<IPAddress, Peer> known = new();
-    private volatile bool visible;
-    private volatile bool friendsVisible;
+    private const int PublicVisibility = 1;
+    private const int FriendVisibility = 2;
+    private volatile int visibility;
     private volatile string? error;
 
-    public bool IsVisible => visible;
-    public bool FriendsVisible => friendsVisible;
-    public bool IsDiscoverable => visible || friendsVisible;
+    public bool IsVisible => (visibility & PublicVisibility) != 0;
+    public bool FriendsVisible => (visibility & FriendVisibility) != 0;
+    public bool IsDiscoverable => visibility != 0;
 
     public void SetVisibility(bool enabled)
     {
-        visible = enabled;
+        if (enabled) Interlocked.Or(ref visibility, PublicVisibility);
+        else Interlocked.And(ref visibility, ~PublicVisibility);
         if (!enabled) nearby.Clear();
     }
 
     public void SetFriendsVisibility(bool enabled)
     {
-        friendsVisible = enabled;
+        if (enabled) Interlocked.Or(ref visibility, FriendVisibility);
+        else Interlocked.And(ref visibility, ~FriendVisibility);
         if (!enabled) known.Clear();
+    }
+
+    public void ToggleQuickVisibility(bool friendsOnly)
+    {
+        var target = friendsOnly ? FriendVisibility : PublicVisibility;
+        int current;
+        int next;
+        do
+        {
+            current = visibility;
+            next = current == target ? 0 : target;
+        } while (Interlocked.CompareExchange(ref visibility, next, current) != current);
+        if ((next & PublicVisibility) == 0) nearby.Clear();
+        if ((next & FriendVisibility) == 0) known.Clear();
     }
 
     public object Snapshot()
@@ -37,7 +54,7 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
             .Select(peer => new { peer.Name, peer.Address, peer.Origin, peer.Pin, isFriend = peer.FriendId is not null });
         return new
         {
-            visible, friendsVisible, error, devices,
+            visible = IsVisible, friendsVisible = FriendsVisible, error, devices,
             friends = saved.OrderBy(friend => friend.Name).Select(friend => new { friend.Id, friend.Name })
         };
     }
@@ -57,8 +74,8 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
         foreach (var map in new[] { nearby, known })
             foreach (var entry in map)
                 if (entry.Value.SeenAt < cutoff) map.TryRemove(entry);
-        IEnumerable<Peer> publicPeers = visible ? nearby.Values : [];
-        IEnumerable<Peer> friendsOnly = friendsVisible
+        IEnumerable<Peer> publicPeers = IsVisible ? nearby.Values : [];
+        IEnumerable<Peer> friendsOnly = FriendsVisible
             ? known.Values.Where(peer => saved.Any(friend => friend.Id == peer.FriendId)) : [];
         return friendsOnly.Concat(publicPeers).DistinctBy(peer => peer.Address);
     }
@@ -87,8 +104,8 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
                     var beacon = new Beacon("OpenDrop/1", instance, Environment.MachineName,
                         transferOrigin, certificatePin, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     var announcement = JsonSerializer.SerializeToUtf8Bytes(beacon);
-                    if (visible) await udp.SendAsync(announcement, destination, stopping);
-                    if (friendsVisible)
+                    if (IsVisible) await udp.SendAsync(announcement, destination, stopping);
+                    if (FriendsVisible)
                         foreach (var friend in friends.Snapshot())
                             await udp.SendAsync(FriendBeacon.Protect(friend, announcement), destination, stopping);
 
@@ -117,7 +134,7 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
         string? friendId = null;
         if (FriendBeacon.IsPrivateBeacon(payload))
         {
-            if (!friendsVisible) return;
+            if (!FriendsVisible) return;
             foreach (var friend in friends.Snapshot())
             {
                 var decrypted = FriendBeacon.Open(friend, payload);
@@ -128,7 +145,7 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
             }
             if (friendId is null) return;
         }
-        else if (!visible) return;
+        else if (!IsVisible) return;
 
         try
         {

@@ -67,8 +67,24 @@ checkAirDrop.addEventListener('click', async () => {
     const response = await fetch('/owner/airdrop', { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error();
     const result = await response.json();
+    const interfaceDetails = result.interfaces.map(adapter => {
+      const mode = adapter.operationMode === 4 ? 'Managed' : adapter.operationMode === 2147483648 ? 'Monitor' :
+        adapter.operationMode ?? ('Windows-Fehler ' + adapter.operationModeError);
+      return adapter.description + ' · Modus: ' + mode + ' · Kanal: ' +
+        (adapter.channel ?? ('Windows-Fehler ' + adapter.channelError));
+    });
+    const npcapDetails = result.npcap.adapters.map(adapter => {
+      const description = result.interfaces.find(item => item.id === adapter.id)?.description ?? adapter.id;
+      const code = adapter.monitorQuery;
+      const monitor = code === 1 ? 'möglich' : code === 0 ? 'nicht verfügbar' :
+        (adapter.error || ('Fehler ' + code));
+      const format = adapter.linkType || adapter.linkTypeError || 'unbekannt';
+      return description + ' · Npcap-Monitor-Modus: ' + monitor + ' · Aktuelles Mitschnittformat: ' + format;
+    });
+    const details = [...interfaceDetails, ...result.capabilities, result.npcap.version, result.npcap.error,
+      ...npcapDetails, ...result.notes].filter(Boolean);
     airDropStatus.textContent = result.message;
-    airDropAdapters.replaceChildren(...result.adapters.map(adapter => {
+    airDropAdapters.replaceChildren(...details.map(adapter => {
       const item = document.createElement('li');
       item.textContent = adapter;
       return item;

@@ -22,6 +22,9 @@ jobs:
             $rid = "win-$arch"
             dotnet publish ./src/OpenDrop.Server -c Release -p:DesktopBuild=true "-p:Version=$version" -r $rid --self-contained true -o "dist/$rid"
             if ($LASTEXITCODE -ne 0) { throw "Publish failed for $rid" }
+            if ($arch -eq 'x64') {
+              Copy-Item ./tools/OpenDrop-QuickSettings.wh.cpp, ./tools/WinA-Verknuepfung.ps1 "dist/$rid"
+            }
             Compress-Archive -Path "dist/$rid/*" -DestinationPath "OpenDrop-Windows-$rid.zip"
           }
       - name: Publish release

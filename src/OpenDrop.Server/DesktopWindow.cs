@@ -9,6 +9,12 @@ internal sealed class DesktopWindow : Form
     public DesktopWindow(string url, string? startupError, string? transferUrl)
     {
         Text = "OpenDrop Windows";
+        var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        if (appIcon is not null)
+        {
+            Icon = appIcon;
+            Disposed += (_, _) => appIcon.Dispose();
+        }
         BackColor = Color.FromArgb(16, 25, 35);
         ForeColor = Color.FromArgb(237, 243, 249);
         WindowState = FormWindowState.Maximized;
@@ -52,6 +58,32 @@ internal sealed class DesktopWindow : Form
             connectedOrigin = null;
             certificatePin = null;
             webView.Source = owner;
+        };
+        void ShowWindow()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("OpenDrop öffnen", null, (_, _) => ShowWindow());
+        var receiveFromTray = trayMenu.Items.Add("Dateien empfangen", null, (_, _) =>
+        {
+            ShowWindow();
+            home.PerformClick();
+        });
+        receiveFromTray.Enabled = false;
+        home.EnabledChanged += (_, _) => receiveFromTray.Enabled = home.Enabled;
+        trayMenu.Items.Add("Fenster ausblenden", null, (_, _) => Hide());
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add("OpenDrop beenden", null, (_, _) => Close());
+        var tray = new NotifyIcon { Text = Text, Icon = Icon ?? SystemIcons.Application, ContextMenuStrip = trayMenu, Visible = true };
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
+        Disposed += (_, _) =>
+        {
+            tray.Dispose();
+            trayMenu.Dispose();
         };
         var full = new Button { Text = "Vollbild", AutoSize = true };
         var fullScreen = false;

@@ -116,6 +116,34 @@ Der lokale Integrationstest benötigt aktives IPv4-WLAN und eine veröffentlicht
 python .\tests\friends_smoke.py C:\Pfad\zu\OpenDrop.Windows.exe
 ```
 
+## OpenDrop-Schalter in Win+A
+
+Das Windows-x64-Paket enthält einen optionalen Windhawk-Prototyp. Die App muss
+laufen. Wähle unter **Geräte in der Nähe** den Modus **Nur Freunde** oder
+**Geräte im WLAN**. Der Schalter aktiviert diesen Modus oder schaltet die
+Sichtbarkeit wieder aus.
+
+1. Entpacke das Paket und führe im entpackten Ordner `.\WinA-Verknuepfung.ps1`
+   aus. Das Skript registriert den OpenDrop-Aufruf für dein Windows-Konto.
+2. Ersetze den Inhalt von `mod.wh.cpp` im vorhandenen Windhawk-Mod durch
+   `OpenDrop-QuickSettings.wh.cpp` und kompiliere mit **Strg+B**.
+3. Öffne **Win+A** und wähle **OpenDrop · Sichtbarkeit**.
+
+Zum Entfernen deaktiviere den Mod und führe `.\WinA-Verknuepfung.ps1 -Remove`
+aus. Windows-Updates können den Aufbau des Schnellmenüs ändern.
+
+## AWDL-Diagnose unter Windows
+
+In OpenDrop unter **AirDrop-Diagnose → WLAN-Adapter prüfen** oder als JSON aus dem Projektordner:
+
+```powershell
+dotnet run --project .\src\OpenDrop.Server -- --diagnose-awdl
+```
+
+Die Diagnose fragt Schnittstellen, aktuellen Betriebsmodus und Kanal über Native Wi-Fi ab. Erkannte deutsche und englische Treiberangaben stammen zusätzlich aus `netsh wlan show wirelesscapabilities` und `netsh wlan show drivers`. Ist Npcap bereits vorhanden, werden Geräte per GUID abgeglichen und der mögliche Monitor-Modus am nicht aktivierten Npcap-Handle geprüft. Ein Abfragefehler ist von einem negativen Ergebnis getrennt. Es werden keine Frames aufgezeichnet oder gesendet, kein Adaptermodus umgestellt und keine Treiber- oder Registry-Einstellungen geändert.
+
+Ein gemeldetes Action-Frame- oder Wi-Fi-Direct-Merkmal beweist keinen beliebigen Zugriff auf 802.11-Frames. Ein Monitor-Modus würde zunächst nur den Empfangspfad abklären. AWDL benötigt außerdem Senden und passende Funkkanäle. AWDL wird durch die Diagnose nicht aktiviert.
+
 ## AirDrop-Status
 
 Die Schaltfläche **WLAN-Adapter prüfen** auf der Empfangsseite listet die von Windows erkannten WLAN-Adapter. Der Status unterscheidet zwischen einem fehlenden Adapter, einem Fehler beim Auslesen und ungeprüfter AWDL-Unterstützung. Das native AirDrop-Modul ist noch ausstehend.

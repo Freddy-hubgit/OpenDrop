@@ -1,5 +1,7 @@
 const visible = document.querySelector('#visible');
 const friendsVisible = document.querySelector('#friends-visible');
+const quickMode = document.querySelector('#quick-mode');
+const quickModeStatus = document.querySelector('#quick-mode-status');
 const savedFriends = document.querySelector('#saved-friends');
 const friendsStatus = document.querySelector('#friends-status');
 let previousFriends;
@@ -12,6 +14,35 @@ let selected;
 let updating = false;
 let previous = '';
 let generation = 0;
+
+async function loadQuickMode() {
+  try {
+    const response = await fetch('/owner/quick-visibility');
+    if (!response.ok) throw new Error();
+    quickMode.value = (await response.json()).mode;
+    quickMode.disabled = false;
+  } catch {
+    quickModeStatus.textContent = 'Der Win+A-Modus konnte nicht geladen werden.';
+  }
+}
+
+quickMode.addEventListener('change', async () => {
+  quickMode.disabled = true;
+  quickModeStatus.textContent = '';
+  try {
+    const response = await fetch('/owner/quick-visibility', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-OpenDrop-UI': 'nearby' },
+      body: JSON.stringify({ mode: quickMode.value })
+    });
+    if (!response.ok) throw new Error();
+    quickMode.disabled = false;
+  } catch {
+    await loadQuickMode();
+    quickModeStatus.textContent = 'Der Win+A-Modus konnte nicht gespeichert werden.';
+  }
+});
+loadQuickMode();
 
 function draw({ visible: active, friendsVisible: friendsActive, error, devices: peers, friends }) {
   friendsVisible.checked = friendsActive;
