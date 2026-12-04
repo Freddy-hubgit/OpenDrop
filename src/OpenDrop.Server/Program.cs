@@ -37,6 +37,7 @@ if (port is < 1024 or > 65535)
     throw new InvalidOperationException("OpenDrop:Port muss zwischen 1024 und 65535 liegen.");
 #if OPENDROP_DESKTOP
 if (quickBackground && await QuickVisibility.TrySendAsync(port)) return;
+if (!quickBackground && await QuickVisibility.TryShowAsync(port, 200)) return;
 #endif
 
 var localUrl = $"http://127.0.0.1:{port}";
@@ -345,6 +346,7 @@ try
             await QuickVisibility.TrySendAsync(port);
             return;
         }
+        if (await QuickVisibility.TryShowAsync(port, 1200)) return;
         await DesktopWindow.ShowAsync(localUrl + "/owner", "Der Empfangsserver konnte nicht starten: " + error.Message);
         return;
     }
@@ -352,7 +354,7 @@ try
     if (port == 5180) DesktopWindow.RememberQuickLaunch();
     if (quickBackground) quickVisibility.Toggle();
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
-        transferUrl: transferUrl, startHidden: quickBackground);
+        transferUrl: transferUrl, startHidden: quickBackground, registerWindow: quickVisibility.RegisterWindow);
     await app.StopAsync();
     if (restartExecutable is not null)
     {

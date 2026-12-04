@@ -59,13 +59,6 @@ internal sealed class DesktopWindow : Form
             certificatePin = null;
             webView.Source = owner;
         };
-        void ShowWindow()
-        {
-            Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Activate();
-        }
-
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("OpenDrop öffnen", null, (_, _) => ShowWindow());
         var receiveFromTray = trayMenu.Items.Add("Dateien empfangen", null, (_, _) =>
@@ -264,8 +257,15 @@ internal sealed class DesktopWindow : Form
         catch (UnauthorizedAccessException) { }
     }
 
+    private void ShowWindow()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
     public static Task<string?> ShowAsync(string url, string? startupError = null,
-        string? transferUrl = null, bool startHidden = false)
+        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -275,6 +275,19 @@ internal sealed class DesktopWindow : Form
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 using var window = new DesktopWindow(url, startupError, transferUrl);
+                if (registerWindow is not null)
+                {
+                    _ = window.Handle;
+                    registerWindow(() =>
+                    {
+                        try
+                        {
+                            window.BeginInvoke(window.ShowWindow);
+                            return true;
+                        }
+                        catch (InvalidOperationException) { return false; }
+                    });
+                }
                 if (startHidden)
                 {
                     using var context = new ApplicationContext();

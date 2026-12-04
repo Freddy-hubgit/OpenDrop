@@ -2,7 +2,7 @@
 // @id              opendrop-quick-settings
 // @name            OpenDrop in Windows-Schnelleinstellungen (Prototyp)
 // @description     Schaltet die Geräte-Sichtbarkeit von OpenDrop über Win+A um
-// @version         0.7
+// @version         0.8
 // @include         ShellHost.exe
 // @architecture    x86-64
 // @license         GPL-3.0
@@ -95,24 +95,35 @@ bool StartOpenDropInBackground() {
     return true;
 }
 
-bool ToggleVisibility() {
+enum class ToggleResult { Unavailable, Sent, Starting };
+
+ToggleResult ToggleVisibility() {
+    static ULONGLONG launchedAt = 0;
+    constexpr ULONGLONG StartupGraceMs = 2200;
+    const auto now = GetTickCount64();
+    if (launchedAt && now - launchedAt < StartupGraceMs) return ToggleResult::Starting;
     DWORD session;
-    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return false;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return ToggleResult::Unavailable;
     wchar_t path[96];
     swprintf_s(path, L"\\\\.\\pipe\\OpenDrop.QuickVisibility.%lu", session);
     auto pipe = CreateFileW(path, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                             SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     if (pipe == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND && StartOpenDropInBackground()) {
+            launchedAt = now;
+            Wh_Log(L"OpenDrop: background start requested");
+            return ToggleResult::Starting;
+        }
         Wh_Log(L"OpenDrop: visibility pipe unavailable (%lu)", error);
-        return error == ERROR_FILE_NOT_FOUND && StartOpenDropInBackground();
+        return ToggleResult::Unavailable;
     }
     constexpr BYTE toggle = 1;
     DWORD written = 0;
     const bool success = WriteFile(pipe, &toggle, sizeof(toggle), &written, nullptr) &&
                          written == sizeof(toggle);
     CloseHandle(pipe);
-    return success;
+    return success ? ToggleResult::Sent : ToggleResult::Unavailable;
 }
 
 void RemoveTiles() {
@@ -229,11 +240,12 @@ void AddOpenDropTile(const controls::Grid& grid) {
         registrations.back().click = button.Click([](const winrt::Windows::Foundation::IInspectable& sender,
                                                       const xaml::RoutedEventArgs&) {
             if (stopping) return;
-            const bool sent = ToggleVisibility();
+            const auto result = ToggleVisibility();
             try {
                 auto clicked = sender.as<controls::Button>();
                 clicked.Content(winrt::box_value(winrt::hstring{
-                    sent ? L"OpenDrop  ·  Sichtbarkeit" : L"OpenDrop  ·  App starten"}));
+                    result == ToggleResult::Starting ? L"OpenDrop  ·  Start angefordert" :
+                    result == ToggleResult::Sent ? L"OpenDrop  ·  Sichtbarkeit" : L"OpenDrop  ·  App starten"}));
             } catch (...) { Wh_Log(L"OpenDrop: could not update button label"); }
         });
     } catch (...) {

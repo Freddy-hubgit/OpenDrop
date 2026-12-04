@@ -8,6 +8,7 @@ internal sealed class QuickVisibility : BackgroundService
     private readonly ConnectionRequests connections;
     private readonly string preferencePath;
     private readonly object preferenceLock = new();
+    private readonly TaskCompletionSource<Func<bool>> showWindow = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile string mode;
 
     public QuickVisibility(NearbyDevices nearby, ConnectionRequests connections, string directory, int port)
@@ -50,19 +51,29 @@ internal sealed class QuickVisibility : BackgroundService
         await TrySendAsync(5180);
     }
 
-    public static async Task<bool> TrySendAsync(int port)
+    public static Task<bool> TrySendAsync(int port) => SendAsync(port, show: false, 850);
+
+    public static Task<bool> TryShowAsync(int port, int timeoutMilliseconds) =>
+        SendAsync(port, show: true, timeoutMilliseconds);
+
+    public void RegisterWindow(Func<bool> show) => showWindow.TrySetResult(show);
+
+    private static async Task<bool> SendAsync(int port, bool show, int timeoutMilliseconds)
     {
-        using var pipe = new NamedPipeClientStream(".", GetPipeName(port), PipeDirection.Out,
+        using var pipe = new NamedPipeClientStream(".", GetPipeName(port),
+            show ? PipeDirection.InOut : PipeDirection.Out,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(850));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMilliseconds));
         try
         {
             await pipe.ConnectAsync(timeout.Token);
-            await pipe.WriteAsync(new byte[] { 1 }, timeout.Token);
-            return true;
+            var message = new byte[] { show ? (byte)2 : (byte)1 };
+            await pipe.WriteAsync(message, timeout.Token);
+            return !show || (await pipe.ReadAsync(message, timeout.Token) == 1 && message[0] == 3);
         }
         catch (OperationCanceledException) { }
         catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         return false;
     }
 
@@ -78,14 +89,19 @@ internal sealed class QuickVisibility : BackgroundService
         {
             try
             {
-                using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+                using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(stoppingToken);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 timeout.CancelAfter(TimeSpan.FromSeconds(1));
                 var command = new byte[1];
-                if (await pipe.ReadAsync(command, timeout.Token) != 1 || command[0] != 1) continue;
-                Toggle();
+                if (await pipe.ReadAsync(command, timeout.Token) != 1) continue;
+                if (command[0] == 1) Toggle();
+                else if (command[0] == 2)
+                {
+                    var show = await showWindow.Task.WaitAsync(timeout.Token);
+                    if (show()) await pipe.WriteAsync(new byte[] { 3 }, timeout.Token);
+                }
             }
             catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
             catch (IOException) { await Task.Delay(250, stoppingToken); }
