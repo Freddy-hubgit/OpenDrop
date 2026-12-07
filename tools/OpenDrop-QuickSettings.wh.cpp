@@ -2,7 +2,7 @@
 // @id              opendrop-quick-settings
 // @name            OpenDrop in Windows-Schnelleinstellungen (Prototyp)
 // @description     Schaltet die Geräte-Sichtbarkeit von OpenDrop über Win+A um
-// @version         0.9
+// @version         0.23
 // @include         ShellHost.exe
 // @architecture    x86-64
 // @license         GPL-3.0
@@ -18,6 +18,7 @@
 #undef GetCurrentTime
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Automation.h>
@@ -26,6 +27,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -44,11 +46,17 @@ HMODULE moduleHandle;
 UINT cleanupMessage;
 
 struct TileRegistration {
-    winrt::weak_ref<controls::Grid> grid;
-    winrt::weak_ref<controls::Border> tile;
-    winrt::weak_ref<controls::RowDefinition> row;
-    winrt::weak_ref<controls::Button> button;
+    controls::Grid grid{nullptr};
+    controls::Border tile{nullptr};
+    controls::Button button{nullptr};
     winrt::event_token click{};
+    controls::Button options{nullptr};
+    controls::MenuFlyout flyout{nullptr};
+    winrt::event_token optionsClick{};
+    controls::MenuFlyoutItem lanItem{nullptr};
+    controls::MenuFlyoutItem friendsItem{nullptr};
+    winrt::event_token lanClick{};
+    winrt::event_token friendsClick{};
     xaml::DispatcherTimer timer{nullptr};
     winrt::event_token tick{};
 };
@@ -61,7 +69,7 @@ using Connect = int(WINAPI*)(void*, int, void*);
 Connect originalConnect;
 decltype(&LoadLibraryExW) originalLoadLibrary;
 
-bool StartOpenDropInBackground() {
+bool StartOpenDropInBackground(BYTE action) {
     wchar_t localAppData[MAX_PATH];
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData))) {
         return false;
@@ -87,6 +95,8 @@ bool StartOpenDropInBackground() {
     if (GetDriveTypeW(drive) != DRIVE_FIXED) return false;
 
     std::wstring command = L"\"" + path + L"\" --quick-background";
+    if (action == 5) command += L" lan";
+    if (action == 6) command += L" friends";
     auto directory = path.substr(0, separator);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -110,18 +120,27 @@ void VisibilityPipePath(wchar_t (&path)[96]) {
     }
 }
 
-ToggleResult ToggleVisibility() {
+ToggleResult SendVisibility(BYTE action) {
     static ULONGLONG launchedAt = 0;
     constexpr ULONGLONG StartupGraceMs = 2200;
     const auto now = GetTickCount64();
     if (launchedAt && now - launchedAt < StartupGraceMs) return ToggleResult::Starting;
     wchar_t path[96]{};
     VisibilityPipePath(path);
-    auto pipe = CreateFileW(path, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    const bool confirm = action == 5 || action == 6;
+    const DWORD access = GENERIC_WRITE | (confirm ? GENERIC_READ : 0);
+    auto openPipe = [&] {
+        return CreateFileW(path, access, 0, nullptr, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    };
+    auto pipe = openPipe();
+    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY &&
+        WaitNamedPipeW(path, 80)) {
+        pipe = openPipe();
+    }
     if (pipe == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
-        if (error == ERROR_FILE_NOT_FOUND && StartOpenDropInBackground()) {
+        if (error == ERROR_FILE_NOT_FOUND && StartOpenDropInBackground(action)) {
             launchedAt = now;
             Wh_Log(L"OpenDrop: background start requested");
             return ToggleResult::Starting;
@@ -129,10 +148,24 @@ ToggleResult ToggleVisibility() {
         Wh_Log(L"OpenDrop: visibility pipe unavailable (%lu)", error);
         return ToggleResult::Unavailable;
     }
-    constexpr BYTE toggle = 1;
     DWORD written = 0;
-    const bool success = WriteFile(pipe, &toggle, sizeof(toggle), &written, nullptr) &&
-                         written == sizeof(toggle);
+    bool success = WriteFile(pipe, &action, sizeof(action), &written, nullptr) &&
+                   written == sizeof(action);
+    if (success && confirm) {
+        success = false;
+        const auto deadline = GetTickCount64() + 120;
+        do {
+            DWORD available = 0;
+            if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) break;
+            if (available) {
+                BYTE reply = 0;
+                success = ReadFile(pipe, &reply, sizeof(reply), &written, nullptr) &&
+                    written == sizeof(reply) && reply == (action == 5 ? 17 : 18);
+                break;
+            }
+            Sleep(4);
+        } while (GetTickCount64() < deadline);
+    }
     CloseHandle(pipe);
     return success ? ToggleResult::Sent : ToggleResult::Unavailable;
 }
@@ -172,35 +205,27 @@ void RemoveTiles() {
             registration.timer = nullptr;
         }
         if (registration.click.value) {
-            if (auto button = registration.button.get()) button.Click(registration.click);
+            registration.button.Click(registration.click);
             registration.click = {};
         }
+        if (registration.optionsClick.value) registration.options.Click(registration.optionsClick);
+        if (registration.flyout) registration.flyout.Hide();
+        if (registration.lanClick.value) registration.lanItem.Click(registration.lanClick);
+        if (registration.friendsClick.value) registration.friendsItem.Click(registration.friendsClick);
     }
-    cleanupComplete = true;
-    for (auto& registration : registrations) {
-        auto grid = registration.grid.get();
-        auto tile = registration.tile.get();
-        auto row = registration.row.get();
-        if (!grid || !tile || !row) continue;
-        auto children = grid.Children();
-        auto rows = grid.RowDefinitions();
-        uint32_t childIndex, rowIndex;
-        if (!children.IndexOf(tile, childIndex) || !rows.IndexOf(row, rowIndex)) continue;
-        children.RemoveAt(childIndex);
-        const int removed = static_cast<int>(rowIndex);
-        for (const auto& child : children) {
-            auto element = child.try_as<xaml::FrameworkElement>();
-            if (!element) continue;
-            const int index = controls::Grid::GetRow(element);
-            const int span = controls::Grid::GetRowSpan(element);
-            if (index > removed) controls::Grid::SetRow(element, index - 1);
-            else if (index < removed && index + span > removed) {
-                controls::Grid::SetRowSpan(element, span - 1);
+    unsigned removedTiles = 0;
+    for (const auto& registration : registrations) {
+        if (auto panel = xaml::Media::VisualTreeHelper::GetParent(registration.tile).try_as<controls::Panel>()) {
+            uint32_t index;
+            if (panel.Children().IndexOf(registration.tile, index)) {
+                panel.Children().RemoveAt(index);
+                ++removedTiles;
             }
         }
-        rows.RemoveAt(rowIndex);
     }
     registrations.clear();
+    cleanupComplete = true;
+    Wh_Log(L"OpenDrop: cleanup removed=%u", removedTiles);
 }
 
 LRESULT CALLBACK ReceiveCleanup(int code, WPARAM wParam, LPARAM lParam) {
@@ -224,182 +249,397 @@ controls::Grid FindGrid(const xaml::DependencyObject& element, int depth) {
     return nullptr;
 }
 
-struct NativeTile {
-    winrt::Windows::Foundation::Point origin;
-    double width;
-    double height;
-    bool projector;
+using VisualTree = xaml::Media::VisualTreeHelper;
+
+struct TileLabels {
+    controls::TextBlock play{nullptr};
+    controls::TextBlock project{nullptr};
 };
 
-void CollectNativeTiles(const xaml::DependencyObject& node, const controls::Grid& grid,
-                        std::vector<NativeTile>& result, int depth) {
-    if (depth < 0 || result.size() >= 30) return;
-    if (auto element = node.try_as<xaml::FrameworkElement>()) {
-        if (element.Visibility() == xaml::Visibility::Collapsed || element.Name() == TileName) return;
-        const auto className = winrt::get_class_name(element);
-        if (std::wstring_view(className).ends_with(L".QuickActionToggleButton") &&
-            element.ActualWidth() > 45 && element.ActualHeight() > 25) {
-            const auto origin = element.TransformToVisual(grid).TransformPoint({0, 0});
-            const auto accessibleName = xaml::Automation::AutomationProperties::GetName(element);
-            const std::wstring_view name(accessibleName);
-            if (origin.X >= 0 && origin.Y >= 0 &&
-                origin.X + element.ActualWidth() <= grid.ActualWidth() + 2) {
-                result.push_back({origin, element.ActualWidth(), element.ActualHeight(),
-                    name.find(L"Projiz") != name.npos || name == L"Cast" || name == L"Project"});
-            }
-            return;
-        }
+void FindTileLabels(const xaml::DependencyObject& node, TileLabels& labels, int depth) {
+    if (depth < 0 || (labels.play && labels.project)) return;
+    if (auto text = node.try_as<controls::TextBlock>()) {
+        const auto value = text.Text();
+        if (value == L"Wiedergeben" || value == L"Play") labels.play = text;
+        if (value == L"Projizieren" || value == L"Project") labels.project = text;
     }
-    using Tree = xaml::Media::VisualTreeHelper;
-    for (int i = 0, count = Tree::GetChildrenCount(node); i < count; ++i) {
-        CollectNativeTiles(Tree::GetChild(node, i), grid, result, depth - 1);
+    for (int i = 0, count = VisualTree::GetChildrenCount(node); i < count; ++i) {
+        FindTileLabels(VisualTree::GetChild(node, i), labels, depth - 1);
     }
 }
 
-bool PlaceBesideProjector(const controls::Grid& grid, const controls::Border& tile) {
-    std::vector<NativeTile> tiles;
-    CollectNativeTiles(grid, grid, tiles, 14);
-    if (tiles.size() < 5) return false;
-    const auto top = std::min_element(tiles.begin(), tiles.end(),
-        [](const auto& a, const auto& b) { return a.origin.Y < b.origin.Y; })->origin.Y;
-    std::vector<double> columns;
-    for (const auto& item : tiles) {
-        if (std::abs(item.origin.Y - top) < 6) columns.push_back(item.origin.X);
+bool IsDescendantOf(const xaml::DependencyObject& child, const xaml::DependencyObject& ancestor) {
+    for (auto node = VisualTree::GetParent(child); node; node = VisualTree::GetParent(node)) {
+        if (node == ancestor) return true;
     }
-    std::sort(columns.begin(), columns.end());
-    if (columns.size() != 3 || columns[2] - columns[1] < 45) return false;
-    const auto explicitProjector = std::find_if(tiles.begin(), tiles.end(),
-        [](const auto& item) { return item.projector; });
-    auto anchor = explicitProjector;
-    if (anchor == tiles.end() && tiles.size() == 5) {
-        // The observed Windows layout has two tiles on the second row, with Project second.
-        anchor = std::find_if(tiles.begin(), tiles.end(), [&](const auto& item) {
-            return item.origin.Y > top + 32 && std::abs(item.origin.X - columns[1]) < 8;
-        });
+    return false;
+}
+
+bool SlotOccupied(const xaml::DependencyObject& node, const controls::Grid& grid,
+                  const controls::Border& tile, double x, double y, double width, double height,
+                  int depth) {
+    if (depth < 0 || node == tile) return false;
+    if (auto element = node.try_as<xaml::FrameworkElement>()) {
+        if (element.Visibility() == xaml::Visibility::Collapsed) return false;
+        if (element.try_as<controls::Primitives::ButtonBase>() &&
+            element.ActualWidth() > 25 && element.ActualHeight() > 25) {
+            const auto origin = element.TransformToVisual(grid).TransformPoint({0, 0});
+            return origin.X < x + width && origin.X + element.ActualWidth() > x &&
+                   origin.Y < y + height && origin.Y + element.ActualHeight() > y;
+        }
     }
-    if (anchor == tiles.end() || std::abs(anchor->origin.X - columns[1]) >= 8) return false;
-    const bool occupied = std::any_of(tiles.begin(), tiles.end(), [&](const auto& item) {
-        return std::abs(item.origin.Y - anchor->origin.Y) < 8 &&
-               std::abs(item.origin.X - columns[2]) < 8;
-    });
-    if (occupied || columns[2] + anchor->width > grid.ActualWidth() + 2) return false;
-    controls::Grid::SetRow(tile, 0);
-    tile.VerticalAlignment(xaml::VerticalAlignment::Top);
-    tile.Width(anchor->width);
-    tile.Height(anchor->height);
-    tile.Margin(xaml::Thickness{columns[2], anchor->origin.Y, 0, 0});
+    for (int i = 0, count = VisualTree::GetChildrenCount(node); i < count; ++i) {
+        if (SlotOccupied(VisualTree::GetChild(node, i), grid, tile, x, y, width, height, depth - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+xaml::FrameworkElement GridChild(const xaml::DependencyObject& child, const controls::Grid& grid) {
+    for (auto node = child; node; node = VisualTree::GetParent(node)) {
+        if (VisualTree::GetParent(node) == grid) return node.try_as<xaml::FrameworkElement>();
+    }
+    return nullptr;
+}
+
+void FindButtonBounds(const xaml::DependencyObject& node, const controls::Grid& grid,
+                      float labelY, winrt::Windows::Foundation::Rect& bounds, int depth) {
+    if (depth < 0) return;
+    if (auto element = node.try_as<xaml::FrameworkElement>()) {
+        if (element.Visibility() == xaml::Visibility::Collapsed) return;
+        const auto name = winrt::get_class_name(element);
+        if (element.try_as<controls::Primitives::ButtonBase>() ||
+            std::wstring_view(name).ends_with(L".QuickActionToggleButton")) {
+            const auto origin = element.TransformToVisual(grid).TransformPoint({0, 0});
+            const auto width = static_cast<float>(element.ActualWidth());
+            const auto height = static_cast<float>(element.ActualHeight());
+            if (width >= 25 && height >= 30 && height <= 90 &&
+                origin.Y + height <= labelY + 2 && labelY - origin.Y - height < 30) {
+                if (bounds.Width == 0) bounds = {origin.X, origin.Y, width, height};
+                else if (std::abs(bounds.Y - origin.Y) < 3) {
+                    const auto right = std::max(bounds.X + bounds.Width, origin.X + width);
+                    bounds.X = std::min(bounds.X, origin.X);
+                    bounds.Width = right - bounds.X;
+                }
+            }
+        }
+    }
+    for (int i = 0, count = VisualTree::GetChildrenCount(node); i < count; ++i) {
+        FindButtonBounds(VisualTree::GetChild(node, i), grid, labelY, bounds, depth - 1);
+    }
+}
+
+void FindColumnReference(const xaml::DependencyObject& node, const controls::Grid& grid,
+                         const winrt::Windows::Foundation::Point& target, double labelOffset,
+                         winrt::Windows::Foundation::Rect& bounds, int depth) {
+    if (depth < 0 || bounds.Width > 0) return;
+    if (const auto item = node.try_as<controls::GridViewItem>()) {
+        const auto origin = item.TransformToVisual(grid).TransformPoint({0, 0});
+        const auto distance = target.Y - origin.Y;
+        if (item.Visibility() == xaml::Visibility::Visible && item.ActualWidth() > 55 &&
+            std::abs(origin.X - target.X) < 3 && distance > 30 && distance < 180) {
+            FindButtonBounds(item, grid, static_cast<float>(origin.Y + labelOffset), bounds, 16);
+            bounds.Y += distance;
+        }
+        return;
+    }
+    for (int i = 0, count = VisualTree::GetChildrenCount(node); i < count; ++i) {
+        FindColumnReference(VisualTree::GetChild(node, i), grid, target, labelOffset, bounds, depth - 1);
+    }
+}
+
+bool PlaceTileInGrid(const TileLabels& labels, const controls::Grid& grid,
+                     const controls::Border& tile, const controls::Button& button,
+                     const controls::TextBlock& caption) {
+    const auto playItem = GridChild(labels.play, grid);
+    const auto projectItem = GridChild(labels.project, grid);
+    if (!playItem || !projectItem) return false;
+    const auto play = labels.play.TransformToVisual(grid).TransformPoint({0, 0});
+    const auto project = labels.project.TransformToVisual(grid).TransformPoint({0, 0});
+    winrt::Windows::Foundation::Rect playBounds{}, projectBounds{};
+    auto findItem = [](const controls::TextBlock& label) {
+        for (auto node = VisualTree::GetParent(label); node; node = VisualTree::GetParent(node)) {
+            if (auto item = node.try_as<controls::GridViewItem>()) return item;
+        }
+        return controls::GridViewItem{nullptr};
+    };
+    const auto playContainer = findItem(labels.play);
+    const auto projectContainer = findItem(labels.project);
+    if (playContainer && projectContainer && playContainer != projectContainer) {
+        FindButtonBounds(playContainer, grid, play.Y, playBounds, 16);
+        FindButtonBounds(projectContainer, grid, project.Y, projectBounds, 16);
+    } else if (playItem != projectItem) {
+        FindButtonBounds(playItem, grid, play.Y, playBounds, 16);
+        FindButtonBounds(projectItem, grid, project.Y, projectBounds, 16);
+    }
+    const auto labelPitch = (project.X + labels.project.ActualWidth() / 2) -
+                            (play.X + labels.play.ActualWidth() / 2);
+    if (labelPitch < 65 || labelPitch > 180 || std::abs(play.Y - project.Y) > 8) return false;
+    const auto buttonPitch = projectBounds.X - playBounds.X;
+    const bool nativeBounds = playBounds.Width >= 55 && projectBounds.Width >= 55 &&
+        buttonPitch >= 65 && buttonPitch <= 180 && projectBounds.Width <= buttonPitch &&
+        std::abs(playBounds.Y - projectBounds.Y) <= 8;
+    const auto pitch = nativeBounds ? buttonPitch : labelPitch;
+    double width = nativeBounds ? projectBounds.Width : pitch * .88;
+    double height = nativeBounds ? projectBounds.Height : pitch * .44;
+    double left = nativeBounds ? projectBounds.X + pitch :
+        project.X + labels.project.ActualWidth() / 2 + pitch - width / 2;
+    double top = nativeBounds ? projectBounds.Y : project.Y - pitch * .55;
+
+    if (playContainer && projectContainer && playContainer != projectContainer) {
+        const auto playCell = playContainer.TransformToVisual(grid).TransformPoint({0, 0});
+        const auto projectCell = projectContainer.TransformToVisual(grid).TransformPoint({0, 0});
+        const auto cellPitch = projectCell.X - playCell.X;
+        if (cellPitch < 65 || cellPitch > 180 || std::abs(projectCell.Y - playCell.Y) > 3) return false;
+        const winrt::Windows::Foundation::Point target{projectCell.X + cellPitch, projectCell.Y};
+        winrt::Windows::Foundation::Rect reference{};
+        FindColumnReference(grid, grid, target, project.Y - projectCell.Y, reference, 24);
+        if (reference.Width >= 55 && reference.Width <= cellPitch) {
+            left = reference.X;
+            top = reference.Y;
+            width = reference.Width;
+            height = reference.Height;
+        } else {
+            const auto gutter = std::max(6.0, cellPitch * .055);
+            const auto right = std::min<double>(target.X + cellPitch - gutter, grid.ActualWidth());
+            left = std::max<double>(target.X + gutter, left);
+            width = std::min(width, right - left);
+            if (width < 55) return false;
+        }
+    }
+    const auto captionHeight = labels.project.ActualHeight();
+    if (left < 0 || top < 0 || left + width > grid.ActualWidth() + 1 ||
+        project.Y + captionHeight > grid.ActualHeight() + 1 ||
+        SlotOccupied(grid, grid, tile, left + 1, top + 1, width - 2, height - 2, 24)) return false;
+
+    const int row = controls::Grid::GetRow(projectItem);
+    const int column = controls::Grid::GetColumn(projectItem) + 1;
+    const bool nativeCell = playItem != projectItem && controls::Grid::GetRow(playItem) == row &&
+        controls::Grid::GetColumn(playItem) == column - 2 &&
+        controls::Grid::GetColumnSpan(projectItem) == 1 &&
+        static_cast<unsigned>(column) < grid.ColumnDefinitions().Size();
+    const auto parent = VisualTree::GetParent(tile).try_as<controls::Panel>();
+    if (parent != grid && parent) {
+        uint32_t index;
+        if (parent.Children().IndexOf(tile, index)) parent.Children().RemoveAt(index);
+    }
+    const auto translation = tile.RenderTransform().as<xaml::Media::TranslateTransform>();
+    if (nativeCell) {
+        controls::Grid::SetRow(tile, row);
+        controls::Grid::SetColumn(tile, column);
+        controls::Grid::SetColumnSpan(tile, 1);
+        controls::Grid::SetRowSpan(tile, controls::Grid::GetRowSpan(projectItem));
+        tile.Margin(projectItem.Margin());
+        tile.HorizontalAlignment(projectItem.HorizontalAlignment());
+        tile.VerticalAlignment(projectItem.VerticalAlignment());
+        tile.Width(std::numeric_limits<double>::quiet_NaN());
+        tile.Height(std::numeric_limits<double>::quiet_NaN());
+        translation.X(0);
+        translation.Y(0);
+    } else {
+        controls::Grid::SetRow(tile, 0);
+        controls::Grid::SetColumn(tile, 0);
+        controls::Grid::SetColumnSpan(tile, std::max(1u, grid.ColumnDefinitions().Size()));
+        controls::Grid::SetRowSpan(tile, std::max(1u, grid.RowDefinitions().Size()));
+        tile.Margin(xaml::Thickness{});
+        tile.HorizontalAlignment(xaml::HorizontalAlignment::Left);
+        tile.VerticalAlignment(xaml::VerticalAlignment::Top);
+        tile.Width(width);
+        tile.Height(project.Y + captionHeight - top);
+        translation.X(left);
+        translation.Y(top);
+    }
+    button.Height(height);
+    tile.Child().as<controls::StackPanel>().Children().GetAt(0).as<controls::Grid>().Height(height);
+    caption.Margin(xaml::Thickness{0, std::max(0.0, project.Y - top - height), 0, 0});
+    caption.FontSize(labels.project.FontSize());
+    if (parent != grid) {
+        grid.Children().Append(tile);
+        Wh_Log(L"OpenDrop: placed beside Project (native grid cell=%d, native button bounds=%d)",
+               nativeCell, nativeBounds);
+    }
     return true;
+}
+
+bool PlaceTile(const controls::Grid& root, const controls::Border& tile,
+               const controls::Button& button, const controls::TextBlock& caption, bool logLayout) {
+    TileLabels labels;
+    FindTileLabels(root, labels, 32);
+    if (!labels.play || !labels.project) {
+        if (logLayout) Wh_Log(L"OpenDrop: tile labels Play=%d Project=%d",
+                              bool(labels.play), bool(labels.project));
+        return false;
+    }
+
+    // Some Control Center builds scroll with an internal panel, without a ScrollContentPresenter.
+    for (auto node = VisualTree::GetParent(labels.project); node && node != root;
+         node = VisualTree::GetParent(node)) {
+        if (!IsDescendantOf(labels.play, node)) continue;
+        const auto name = winrt::get_class_name(node);
+        auto grid = node.try_as<controls::Grid>();
+        if (logLayout) Wh_Log(L"OpenDrop: common tile ancestor %ls (grid=%d)", name.c_str(), bool(grid));
+        if (grid && PlaceTileInGrid(labels, grid, tile, button, caption)) return true;
+    }
+    return false;
 }
 
 void AddOpenDropTile(const controls::Grid& grid) {
     if (stopping) return;
-    DWORD thread = GetCurrentThreadId();
+    const DWORD thread = GetCurrentThreadId();
     DWORD expected = 0;
     if (!xamlThread.compare_exchange_strong(expected, thread) && expected != thread) return;
-    auto children = grid.Children();
-    for (const auto& child : children) {
-        if (auto element = child.try_as<xaml::FrameworkElement>();
-            element && element.Name() == TileName) return;
-    }
-    auto rows = grid.RowDefinitions();
-    auto columns = grid.ColumnDefinitions();
-    if (!rows.Size()) {
-        Wh_Log(L"OpenDrop: unexpected Quick Settings grid; skipped");
-        return;
-    }
+    if (std::any_of(registrations.begin(), registrations.end(), [&](const auto& item) {
+        return item.grid == grid;
+    })) return;
 
-    constexpr int TileRow = 1;
     controls::Button button;
-    button.Content(winrt::box_value(winrt::hstring{L"OpenDrop"}));
-    button.Background(xaml::Media::SolidColorBrush{winrt::Windows::UI::Color{0, 0, 0, 0}});
-    button.MinHeight(40);
+    button.Padding(xaml::Thickness{});
     button.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
-    button.VerticalAlignment(xaml::VerticalAlignment::Stretch);
+    button.HorizontalContentAlignment(xaml::HorizontalAlignment::Center);
+    button.VerticalContentAlignment(xaml::VerticalAlignment::Center);
+    controls::FontIcon icon;
+    icon.Glyph(L"\uE896");
+    icon.FontSize(16);
+    button.Content(icon);
+    controls::TextBlock caption;
+    caption.Text(L"OpenDrop");
+    caption.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+    caption.IsHitTestVisible(false);
+    controls::Button options;
+    options.Padding(xaml::Thickness{});
+    options.MinWidth(0);
+    options.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
+    options.VerticalAlignment(xaml::VerticalAlignment::Stretch);
+    controls::FontIcon chevron;
+    chevron.Glyph(L"\uE76C");
+    chevron.FontSize(12);
+    options.Content(chevron);
+    xaml::Automation::AutomationProperties::SetName(options, L"OpenDrop-Sichtbarkeit auswählen");
+    controls::MenuFlyout flyout;
+    controls::MenuFlyoutItem lanItem;
+    lanItem.Text(L"Alle im WLAN");
+    controls::MenuFlyoutItem friendsItem;
+    friendsItem.Text(L"Nur Freunde");
+    flyout.Items().Append(lanItem);
+    flyout.Items().Append(friendsItem);
+    flyout.Placement(xaml::Controls::Primitives::FlyoutPlacementMode::Top);
+    controls::Grid split;
+    controls::ColumnDefinition mainColumn;
+    mainColumn.Width(xaml::GridLengthHelper::FromValueAndType(1, xaml::GridUnitType::Star));
+    controls::ColumnDefinition menuColumn;
+    menuColumn.Width(xaml::GridLengthHelper::FromValueAndType(28, xaml::GridUnitType::Pixel));
+    split.ColumnDefinitions().Append(mainColumn);
+    split.ColumnDefinitions().Append(menuColumn);
+    controls::Grid::SetColumn(options, 1);
+    button.MinWidth(0);
+    split.Children().Append(button);
+    split.Children().Append(options);
+    controls::StackPanel content;
+    content.Children().Append(split);
+    content.Children().Append(caption);
     controls::Border tile;
     tile.Name(TileName);
-    tile.Background(xaml::Media::SolidColorBrush{winrt::Windows::UI::Color{255, 42, 40, 49}});
-    tile.CornerRadius(xaml::CornerRadius{8, 8, 8, 8});
-    tile.Margin(xaml::Thickness{24, 4, 12, 8});
     tile.HorizontalAlignment(xaml::HorizontalAlignment::Left);
-    tile.Child(button);
-    controls::Grid::SetRow(tile, TileRow);
-    if (columns.Size() > 1) controls::Grid::SetColumnSpan(tile, columns.Size());
+    tile.VerticalAlignment(xaml::VerticalAlignment::Top);
+    tile.Visibility(xaml::Visibility::Collapsed);
+    tile.Child(content);
+    tile.RenderTransform(xaml::Media::TranslateTransform());
 
-    controls::RowDefinition row;
-    row.Height(xaml::GridLengthHelper::FromValueAndType(1, xaml::GridUnitType::Auto));
-    struct Placement {
-        xaml::FrameworkElement element;
-        int row;
-        int span;
-    };
-    std::vector<Placement> placements;
-    for (const auto& child : children) {
-        if (auto element = child.try_as<xaml::FrameworkElement>()) {
-            placements.push_back({element, controls::Grid::GetRow(element), controls::Grid::GetRowSpan(element)});
-        }
-    }
-
-    registrations.push_back({winrt::make_weak(grid), winrt::make_weak(tile),
-                             winrt::make_weak(row), winrt::make_weak(button)});
+    registrations.push_back({grid, tile, button});
     try {
-        rows.InsertAt(TileRow, row);
-        for (const auto& [element, index, span] : placements) {
-            if (index >= TileRow) controls::Grid::SetRow(element, index + 1);
-            else if (index + span > TileRow) controls::Grid::SetRowSpan(element, span + 1);
-        }
-        children.Append(tile);
-        registrations.back().click = button.Click([](const winrt::Windows::Foundation::IInspectable& sender,
-                                                      const xaml::RoutedEventArgs&) {
-            if (stopping) return;
-            const auto result = ToggleVisibility();
-            try {
-                auto clicked = sender.as<controls::Button>();
-                clicked.Content(winrt::box_value(winrt::hstring{
-                    result == ToggleResult::Starting ? L"Startet …" :
-                    result == ToggleResult::Sent ? L"OpenDrop" : L"App starten"}));
-            } catch (...) { Wh_Log(L"OpenDrop: could not update button label"); }
-        });
         auto& registration = registrations.back();
+        registration.options = options;
+        registration.flyout = flyout;
+        registration.optionsClick = options.Click([flyout](const auto& sender, const auto&) {
+            if (stopping) return;
+            try {
+                const auto button = sender.template as<controls::Button>();
+                Wh_Log(L"OpenDrop: visibility menu requested");
+                flyout.ShowAt(button);
+                Wh_Log(L"OpenDrop: visibility menu opened");
+            } catch (...) {
+                Wh_Log(L"OpenDrop: visibility menu error 0x%08X", static_cast<unsigned>(winrt::to_hresult()));
+            }
+        });
+        registration.lanItem = lanItem;
+        registration.friendsItem = friendsItem;
+        auto selectMode = [caption](BYTE mode) {
+            if (stopping) return;
+            const auto result = SendVisibility(mode);
+            Wh_Log(L"OpenDrop: visibility selection %u, result=%d", mode, static_cast<int>(result));
+            caption.Text(result == ToggleResult::Unavailable ? L"Keine Antwort" : L"OpenDrop");
+        };
+        registration.lanClick = lanItem.Click([selectMode](const auto&, const auto&) { selectMode(5); });
+        registration.friendsClick = friendsItem.Click([selectMode](const auto&, const auto&) { selectMode(6); });
+        registration.click = button.Click([](const winrt::Windows::Foundation::IInspectable& sender,
+                                              const xaml::RoutedEventArgs&) {
+            if (stopping) return;
+            const auto result = SendVisibility(1);
+            const auto clicked = sender.as<controls::Button>();
+            xaml::Automation::AutomationProperties::SetName(clicked,
+                result == ToggleResult::Starting ? L"OpenDrop startet" :
+                result == ToggleResult::Unavailable ? L"OpenDrop ist nicht erreichbar" : L"OpenDrop");
+        });
         registration.timer = xaml::DispatcherTimer();
-        registration.timer.Interval(std::chrono::milliseconds(600));
+        registration.timer.Interval(std::chrono::milliseconds(250));
         registration.tick = registration.timer.Tick(
-            [weakGrid = registration.grid, weakTile = registration.tile,
-             weakButton = registration.button, last = -2, placed = false](
-                const winrt::Windows::Foundation::IInspectable& sender,
+            [grid, tile, button, options, caption, last = -2, attempts = 0u,
+             settings = winrt::Windows::UI::ViewManagement::UISettings(),
+             accentBrush = xaml::Media::SolidColorBrush{nullptr}](
+                const winrt::Windows::Foundation::IInspectable&,
                 const winrt::Windows::Foundation::IInspectable&) mutable {
                 if (stopping) return;
                 try {
-                    const auto grid = weakGrid.get();
-                    const auto tile = weakTile.get();
-                    const auto button = weakButton.get();
-                    if (!grid || !tile || !button) {
-                        sender.as<xaml::DispatcherTimer>().Stop();
+                    const bool logLayout = attempts == 7;
+                    const bool placed = PlaceTile(grid, tile, button, caption, logLayout);
+                    tile.Visibility(placed ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+                    if (!placed) {
+                        if (++attempts == 8) Wh_Log(L"OpenDrop: no free slot inside the tile grid");
                         return;
                     }
-                    if (grid.ActualWidth() < 100 || grid.Visibility() != xaml::Visibility::Visible) return;
-                    if (PlaceBesideProjector(grid, tile)) {
-                        if (!placed) Wh_Log(L"OpenDrop: placed beside Project");
-                        placed = true;
-                        tile.Visibility(xaml::Visibility::Visible);
-                    } else if (placed) {
-                        tile.Visibility(xaml::Visibility::Collapsed);
-                    }
                     const int state = ReadVisibility();
-                    if (state < 0 || state == last) return;
-                    const bool active = state > 0;
-                    const winrt::Windows::UI::Color color = active
-                        ? winrt::Windows::UI::Color{255, 202, 175, 255}
-                        : winrt::Windows::UI::Color{255, 42, 40, 49};
-                    const winrt::Windows::UI::Color text = active
-                        ? winrt::Windows::UI::Color{255, 37, 24, 57}
-                        : winrt::Windows::UI::Color{255, 245, 242, 250};
-                    tile.Background(xaml::Media::SolidColorBrush{color});
-                    button.Foreground(xaml::Media::SolidColorBrush{text});
-                    button.Content(winrt::box_value(winrt::hstring{L"OpenDrop"}));
+                    if (state > 0) {
+                        using namespace winrt::Windows::UI::ViewManagement;
+                        auto accent = settings.GetColorValue(UIColorType::Accent);
+                        const auto lighten = [](uint8_t channel) -> uint8_t {
+                            return static_cast<uint8_t>((channel * 72 + 255 * 28 + 50) / 100);
+                        };
+                        accent.R = lighten(accent.R);
+                        accent.G = lighten(accent.G);
+                        accent.B = lighten(accent.B);
+                        if (!accentBrush || accentBrush.Color() != accent) {
+                            accentBrush = xaml::Media::SolidColorBrush{accent};
+                            auto hover = accent;
+                            hover.R = static_cast<uint8_t>(hover.R + (255 - hover.R) / 8);
+                            hover.G = static_cast<uint8_t>(hover.G + (255 - hover.G) / 8);
+                            hover.B = static_cast<uint8_t>(hover.B + (255 - hover.B) / 8);
+                            const auto hoverBrush = xaml::Media::SolidColorBrush{hover};
+                            const auto luminance = 299 * accent.R + 587 * accent.G + 114 * accent.B;
+                            const uint8_t contrast = luminance >= 128000 ? 0 : 255;
+                            const auto foreground = xaml::Media::SolidColorBrush{
+                                winrt::Windows::UI::Color{255, contrast, contrast, contrast}};
+                            for (const auto& part : {button, options}) {
+                                part.Background(accentBrush);
+                                part.Foreground(foreground);
+                                part.Resources().Insert(winrt::box_value(L"ButtonBackgroundPointerOver"), hoverBrush);
+                                part.Resources().Insert(winrt::box_value(L"ButtonForegroundPointerOver"), foreground);
+                            }
+                        }
+                    } else if (accentBrush) {
+                        for (const auto& part : {button, options}) {
+                            part.ClearValue(controls::Control::BackgroundProperty());
+                            part.ClearValue(controls::Control::ForegroundProperty());
+                            part.Resources().Remove(winrt::box_value(L"ButtonBackgroundPointerOver"));
+                            part.Resources().Remove(winrt::box_value(L"ButtonForegroundPointerOver"));
+                        }
+                        accentBrush = nullptr;
+                    }
+                    if (state == last) return;
+                    last = state;
                     xaml::Automation::AutomationProperties::SetName(button,
                         state == 2 ? L"OpenDrop: für Freunde sichtbar" :
                         state == 1 ? L"OpenDrop: im WLAN sichtbar" : L"OpenDrop: Sichtbarkeit aus");
-                    last = state;
                 } catch (...) { Wh_Log(L"OpenDrop: tile refresh failed"); }
             });
         registration.timer.Start();
@@ -410,17 +650,12 @@ void AddOpenDropTile(const controls::Grid& grid) {
             if (registration.tick.value) registration.timer.Tick(registration.tick);
         }
         if (registration.click.value) button.Click(registration.click);
+        if (registration.optionsClick.value) options.Click(registration.optionsClick);
+        if (registration.lanClick.value) lanItem.Click(registration.lanClick);
+        if (registration.friendsClick.value) friendsItem.Click(registration.friendsClick);
         registrations.pop_back();
-        uint32_t childIndex, rowIndex;
-        if (children.IndexOf(tile, childIndex)) children.RemoveAt(childIndex);
-        for (const auto& [element, index, span] : placements) {
-            controls::Grid::SetRow(element, index);
-            controls::Grid::SetRowSpan(element, span);
-        }
-        if (rows.IndexOf(row, rowIndex)) rows.RemoveAt(rowIndex);
         throw;
     }
-    Wh_Log(L"OpenDrop: direct visibility tile added to L1Grid");
 }
 
 void AddLinkFromView(void* self) {
@@ -527,10 +762,13 @@ void Wh_ModAfterInit() {
     RegisterHook(GetModuleHandleW(L"ControlCenter.dll"), true);
 }
 
-void Wh_ModBeforeUninit() {
-    stopping = true;
+static void CleanupOnShellThread() {
     DWORD thread = xamlThread;
-    if (!thread) return;
+    if (!thread) {
+        cleanupComplete = true;
+        Wh_Log(L"OpenDrop: cleanup has no registered tiles");
+        return;
+    }
     if (thread == GetCurrentThreadId()) {
         try { RemoveTiles(); }
         catch (...) { Wh_Log(L"OpenDrop: could not fully restore the flyout"); }
@@ -547,6 +785,15 @@ void Wh_ModBeforeUninit() {
             }
         }
     }
+}
+
+void Wh_ModBeforeUninit() {
+    stopping = true;
+    CleanupOnShellThread();
+}
+
+void Wh_ModUninit() {
+    if (!cleanupComplete) CleanupOnShellThread();
     if (!cleanupComplete) {
         // Keep disabled callbacks mapped if the shell's UI thread cannot be reached.
         // The next ShellHost restart releases the module with the visual tree.

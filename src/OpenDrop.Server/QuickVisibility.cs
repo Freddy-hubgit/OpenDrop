@@ -51,25 +51,27 @@ internal sealed class QuickVisibility : BackgroundService
         await TrySendAsync(5180);
     }
 
-    public static Task<bool> TrySendAsync(int port) => SendAsync(port, show: false, 850);
+    public static Task<bool> TrySendAsync(int port, byte command = 1) => SendAsync(port, command, 850);
 
     public static Task<bool> TryShowAsync(int port, int timeoutMilliseconds) =>
-        SendAsync(port, show: true, timeoutMilliseconds);
+        SendAsync(port, 2, timeoutMilliseconds);
 
     public void RegisterWindow(Func<bool> show) => showWindow.TrySetResult(show);
 
-    private static async Task<bool> SendAsync(int port, bool show, int timeoutMilliseconds)
+    private static async Task<bool> SendAsync(int port, byte command, int timeoutMilliseconds)
     {
+        var expectsReply = command is 2 or 5 or 6;
         using var pipe = new NamedPipeClientStream(".", GetPipeName(port),
-            show ? PipeDirection.InOut : PipeDirection.Out,
+            expectsReply ? PipeDirection.InOut : PipeDirection.Out,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMilliseconds));
         try
         {
             await pipe.ConnectAsync(timeout.Token);
-            var message = new byte[] { show ? (byte)2 : (byte)1 };
+            var message = new byte[] { command };
             await pipe.WriteAsync(message, timeout.Token);
-            return !show || (await pipe.ReadAsync(message, timeout.Token) == 1 && message[0] == 3);
+            return !expectsReply || (await pipe.ReadAsync(message, timeout.Token) == 1 &&
+                message[0] == (command == 2 ? 3 : command == 5 ? 17 : 18));
         }
         catch (OperationCanceledException) { }
         catch (IOException) { }
@@ -80,6 +82,20 @@ internal sealed class QuickVisibility : BackgroundService
     public void Toggle()
     {
         nearby.ToggleQuickVisibility(Mode == "friends");
+        connections.ClearPending();
+    }
+
+    public void Apply(byte command)
+    {
+        if (command == 1)
+        {
+            Toggle();
+            return;
+        }
+        if (command is not (5 or 6)) return;
+        var friendsOnly = command == 6;
+        SetMode(friendsOnly ? "friends" : "lan");
+        nearby.SetQuickVisibility(friendsOnly);
         connections.ClearPending();
     }
 
@@ -97,6 +113,11 @@ internal sealed class QuickVisibility : BackgroundService
                 var command = new byte[1];
                 if (await pipe.ReadAsync(command, timeout.Token) != 1) continue;
                 if (command[0] == 1) Toggle();
+                else if (command[0] is 5 or 6)
+                {
+                    Apply(command[0]);
+                    await pipe.WriteAsync(new byte[] { (byte)(16 + nearby.QuickVisibilityState) }, timeout.Token);
+                }
                 else if (command[0] == 4)
                     await pipe.WriteAsync(new byte[] { (byte)(16 + nearby.QuickVisibilityState) }, timeout.Token);
                 else if (command[0] == 2)
@@ -107,6 +128,7 @@ internal sealed class QuickVisibility : BackgroundService
             }
             catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
             catch (IOException) { await Task.Delay(250, stoppingToken); }
+            catch (UnauthorizedAccessException) { await Task.Delay(250, stoppingToken); }
         }
     }
 }

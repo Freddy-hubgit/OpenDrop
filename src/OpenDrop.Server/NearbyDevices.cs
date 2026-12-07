@@ -56,6 +56,13 @@ internal sealed class NearbyDevices(string? transferOrigin, string? certificateP
         if ((next & FriendVisibility) == 0) known.Clear();
     }
 
+    public void SetQuickVisibility(bool friendsOnly)
+    {
+        Interlocked.Exchange(ref visibility, friendsOnly ? FriendVisibility : PublicVisibility);
+        if (friendsOnly) nearby.Clear();
+        else known.Clear();
+    }
+
     public object Snapshot()
     {
         var saved = friends.Snapshot();

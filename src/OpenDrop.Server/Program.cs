@@ -24,7 +24,16 @@ if (args is ["--diagnose-awdl"])
 const long maxUploadBytes = 100L * 1024 * 1024;
 #if OPENDROP_DESKTOP
 var quickBackground = args.Length > 0 && args[0] == "--quick-background";
-if (quickBackground) args = args[1..];
+byte quickCommand = 1;
+if (quickBackground)
+{
+    args = args[1..];
+    if (args is ["lan" or "friends", ..])
+    {
+        quickCommand = args[0] == "lan" ? (byte)5 : (byte)6;
+        args = args[1..];
+    }
+}
 #endif
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
@@ -36,7 +45,7 @@ var port = settings.GetValue("Port", 5180);
 if (port is < 1024 or > 65535)
     throw new InvalidOperationException("OpenDrop:Port muss zwischen 1024 und 65535 liegen.");
 #if OPENDROP_DESKTOP
-if (quickBackground && await QuickVisibility.TrySendAsync(port)) return;
+if (quickBackground && await QuickVisibility.TrySendAsync(port, quickCommand)) return;
 if (!quickBackground && await QuickVisibility.TryShowAsync(port, 200)) return;
 #endif
 
@@ -343,7 +352,7 @@ try
         if (quickBackground)
         {
             // A second launch may have won the race to start Kestrel.
-            await QuickVisibility.TrySendAsync(port);
+            await QuickVisibility.TrySendAsync(port, quickCommand);
             return;
         }
         if (await QuickVisibility.TryShowAsync(port, 1200)) return;
@@ -352,7 +361,7 @@ try
     }
 
     if (port == 5180) DesktopWindow.RememberQuickLaunch();
-    if (quickBackground) quickVisibility.Toggle();
+    if (quickBackground) quickVisibility.Apply(quickCommand);
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
         transferUrl: transferUrl, startHidden: quickBackground, registerWindow: quickVisibility.RegisterWindow);
     await app.StopAsync();
