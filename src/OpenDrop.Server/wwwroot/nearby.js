@@ -110,6 +110,17 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
 }
 
 async function fetchPeers(options) {
+  const quickShare = document.querySelector('#quick-share-status');
+  try {
+    const quickResponse = await fetch('/owner/quick-share', options);
+    if (quickResponse.ok) {
+      const { status } = await quickResponse.json();
+      quickShare.textContent = 'Quick Share · ' + status;
+      quickShare.hidden = false;
+    }
+  } catch {
+    // The local transfer controls remain usable if this status is unavailable.
+  }
   const response = await fetch('/owner/nearby', options);
   if (!response.ok) throw new Error();
   return response.json();

@@ -1,0 +1,107 @@
+using System.Diagnostics;
+using System.Net;
+
+internal sealed class QuickShareReceiver(
+    NearbyDevices nearby, IPAddress wirelessAddress, string inbox, ILogger<QuickShareReceiver> logger)
+    : BackgroundService
+{
+    private volatile string status = "Aus";
+    public string Status => status;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var helper = Path.Combine(AppContext.BaseDirectory, "quickshare", "OpenDrop.QuickShare.exe");
+        if (!File.Exists(helper))
+        {
+            status = "Quick-Share-Empfänger fehlt in diesem Build.";
+            return;
+        }
+
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        Process? receiver = null;
+        var retryAt = DateTime.UtcNow;
+        try
+        {
+            do
+            {
+                if (!nearby.IsVisible)
+                {
+                    if (receiver is not null) await StopAsync(receiver);
+                    receiver = null;
+                    status = "Aus";
+                    retryAt = DateTime.UtcNow;
+                }
+                else
+                {
+                    if (receiver is { HasExited: true })
+                    {
+                        receiver.Dispose();
+                        receiver = null;
+                        status = "Quick Share konnte nicht gestartet werden.";
+                        retryAt = DateTime.UtcNow.AddSeconds(5);
+                    }
+                    if (receiver is null && DateTime.UtcNow >= retryAt)
+                    {
+                        status = "Quick Share startet …";
+                        try { receiver = Start(helper); }
+                        catch (System.ComponentModel.Win32Exception error)
+                        {
+                            logger.LogWarning(error, "Quick Share could not start");
+                            status = "Quick Share konnte nicht gestartet werden.";
+                            retryAt = DateTime.UtcNow.AddSeconds(5);
+                        }
+                    }
+                }
+            } while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        finally
+        {
+            if (receiver is not null) await StopAsync(receiver);
+        }
+    }
+
+    private Process Start(string helper)
+    {
+        var info = new ProcessStartInfo(helper)
+        {
+            WorkingDirectory = Path.GetDirectoryName(helper)!,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        info.ArgumentList.Add(wirelessAddress.ToString());
+        info.ArgumentList.Add(inbox);
+        info.ArgumentList.Add("OpenDrop " + Environment.MachineName);
+        var process = Process.Start(info) ?? throw new InvalidOperationException("Quick Share did not start.");
+        process.OutputDataReceived += (_, args) =>
+        {
+            if (args.Data == "READY") status = "Im WLAN angekündigt";
+        };
+        process.ErrorDataReceived += (_, args) =>
+        {
+            if (args.Data is { Length: > 0 } text) logger.LogDebug("Quick Share: {Message}", text);
+        };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return process;
+    }
+
+    private static async Task StopAsync(Process receiver)
+    {
+        using (receiver)
+        {
+            if (receiver.HasExited) return;
+            receiver.StandardInput.Close();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await receiver.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                try { receiver.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (receiver.HasExited) { }
+            }
+        }
+    }
+}
