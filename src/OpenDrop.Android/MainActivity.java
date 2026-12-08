@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.InputType;
@@ -36,6 +38,9 @@ public final class MainActivity extends Activity {
     private Button send;
     private Uri selected;
     private boolean sending;
+    private NsdManager.DiscoveryListener discovery;
+    private Button scan;
+    private TextView scanStatus;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -72,9 +77,106 @@ public final class MainActivity extends Activity {
         content.addView(send);
         status = new TextView(this);
         content.addView(status);
+        scan = new Button(this);
+        scan.setText("Quick-Share-Erkennung testen");
+        scan.setOnClickListener(v -> scanQuickShare());
+        content.addView(scan);
+        scanStatus = new TextView(this);
+        content.addView(scanStatus);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         setContentView(scroll);
+    }
+
+    private void scanQuickShare() {
+        NsdManager manager = getSystemService(NsdManager.class);
+        scan.setEnabled(false);
+        scanStatus.setText("Suche 15 Sekunden nach Quick-Share-Ankündigungen im WLAN …");
+        class Scanner implements NsdManager.DiscoveryListener {
+            private boolean foundService;
+            private boolean resolving;
+            private boolean foundOpenDrop;
+
+            @Override public void onDiscoveryStarted(String type) { }
+            @Override public void onDiscoveryStopped(String type) { }
+            @Override public void onServiceLost(NsdServiceInfo info) { }
+            @Override public void onStopDiscoveryFailed(String type, int code) { }
+            @Override public void onStartDiscoveryFailed(String type, int code) {
+                runOnUiThread(() -> {
+                    if (discovery != this) return;
+                    discovery = null;
+                    scanStatus.setText("Android konnte die WLAN-Suche nicht starten (Code " + code + ").");
+                    scan.setEnabled(true);
+                });
+            }
+
+            @Override public void onServiceFound(NsdServiceInfo info) {
+                runOnUiThread(() -> {
+                    if (discovery != this) return;
+                    foundService = true;
+                    if (resolving || foundOpenDrop) return;
+                    resolving = true;
+                    manager.resolveService(info, new NsdManager.ResolveListener() {
+                        @Override public void onResolveFailed(NsdServiceInfo service, int code) {
+                            runOnUiThread(() -> resolving = false);
+                        }
+                        @Override public void onServiceResolved(NsdServiceInfo service) {
+                            byte[] encoded = service.getAttributes().get("n");
+                            String device = "";
+                            if (encoded != null) {
+                                try {
+                                    byte[] raw = android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE);
+                                    int length = raw.length > 17 ? raw[17] & 255 : 0;
+                                    if (length > 0 && raw.length >= 18 + length)
+                                        device = new String(raw, 18, length, StandardCharsets.UTF_8);
+                                } catch (IllegalArgumentException ignored) { }
+                            }
+                            String name = device;
+                            runOnUiThread(() -> {
+                                resolving = false;
+                                if (discovery != Scanner.this) return;
+                                if (name.startsWith("OpenDrop ")) {
+                                    foundOpenDrop = true;
+                                    scanStatus.setText("OpenDrop-Ankündigung gefunden: " + name);
+                                }
+                            });
+                        }
+                    });
+                });
+            }
+
+            void finish() {
+                if (discovery != this) return;
+                stopScan();
+                if (!foundOpenDrop) {
+                    scanStatus.setText(foundService
+                        ? "Quick-Share-Dienst gefunden, aber kein OpenDrop-Eintrag aufgelöst."
+                        : "Keine Quick-Share-Ankündigung im WLAN gefunden.");
+                }
+            }
+
+            void start() {
+                manager.discoverServices("_FC9F5ED42C8A._tcp.", NsdManager.PROTOCOL_DNS_SD, this);
+                scan.postDelayed(this::finish, 15000);
+            }
+        }
+        Scanner scanner = new Scanner();
+        discovery = scanner;
+        scanner.start();
+    }
+
+    private void stopScan() {
+        NsdManager.DiscoveryListener active = discovery;
+        discovery = null;
+        if (active == null) return;
+        try { getSystemService(NsdManager.class).stopServiceDiscovery(active); }
+        catch (IllegalArgumentException ignored) { }
+        scan.setEnabled(true);
+    }
+
+    @Override protected void onDestroy() {
+        stopScan();
+        super.onDestroy();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

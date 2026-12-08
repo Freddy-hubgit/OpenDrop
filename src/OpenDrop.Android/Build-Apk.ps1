@@ -20,7 +20,7 @@ $classes = (New-Item -ItemType Directory -Force (Join-Path $work 'classes')).Ful
 $jar = Join-Path $work 'classes.jar'
 $unsigned = Join-Path $work 'unsigned.apk'
 $aligned = Join-Path $work 'aligned.apk'
-$apk = Join-Path $output 'OpenDrop-Android-0.1.0.apk'
+$apk = Join-Path $output 'OpenDrop-Android-0.1.1.apk'
 $key = Join-Path $output 'opendrop-test-signing.p12'
 
 Invoke-BuildTool javac @('--release', '8', '-encoding', 'UTF-8', '-classpath', $platform,
@@ -29,7 +29,7 @@ Invoke-BuildTool jar @('cf', $jar, '-C', $classes, '.')
 Invoke-BuildTool (Join-Path $tools 'd8.bat') @('--min-api', '26', '--lib', $platform, '--output', $work, $jar)
 Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('link', '-I', $platform,
     '--manifest', (Join-Path $PSScriptRoot 'AndroidManifest.xml'),
-    '--version-code', '1', '--version-name', '0.1.0', '-o', $unsigned)
+    '--version-code', '2', '--version-name', '0.1.1', '-o', $unsigned)
 Invoke-BuildTool jar @('uf', $unsigned, '-C', $work, 'classes.dex')
 Invoke-BuildTool (Join-Path $tools 'zipalign.exe') @('-f', '4', $unsigned, $aligned)
 
