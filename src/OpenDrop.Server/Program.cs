@@ -380,7 +380,8 @@ try
     if (quickBackground) quickVisibility.Apply(quickCommand);
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
         transferUrl: transferUrl, startHidden: quickBackground, inbox: store,
-        quickShare: app.Services.GetRequiredService<QuickShareReceiver>(), registerWindow: show =>
+        quickShare: app.Services.GetRequiredService<QuickShareReceiver>(), updatePinnedShortcut: port == 5180,
+        registerWindow: show =>
         {
             quickVisibility.RegisterWindow(show);
             app.Services.GetRequiredService<QuickShareReceiver>().RegisterWindow(show);

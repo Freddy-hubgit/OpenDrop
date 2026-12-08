@@ -285,7 +285,7 @@ internal sealed class DesktopWindow : Form
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     public static Task<string?> ShowAsync(string url, string? startupError = null,
-        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null)
+        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool updatePinnedShortcut = false)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -293,6 +293,7 @@ internal sealed class DesktopWindow : Form
             try
             {
                 _ = SetCurrentProcessExplicitAppUserModelID("OpenDrop.Windows");
+                if (updatePinnedShortcut) TaskbarShortcut.Refresh(Application.ExecutablePath);
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare);
