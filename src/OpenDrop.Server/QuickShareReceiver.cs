@@ -4,7 +4,7 @@ using System.Net.NetworkInformation;
 using System.Globalization;
 
 internal sealed class QuickShareReceiver(
-    NearbyDevices nearby, IPAddress wirelessAddress, string inbox, ILogger<QuickShareReceiver> logger)
+    NearbyDevices nearby, string inbox, ILogger<QuickShareReceiver> logger)
     : BackgroundService
 {
     private volatile string status = "Aus";
@@ -22,16 +22,24 @@ internal sealed class QuickShareReceiver(
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         Process? receiver = null;
         var retryAt = DateTime.UtcNow;
+        IPAddress? previousAddress = null;
         try
         {
             do
             {
-                if (!nearby.IsVisible)
+                var visible = nearby.IsVisible;
+                var wirelessAddress = visible ? PeerCertificate.FindWifiAddress() : null;
+                if (!Equals(previousAddress, wirelessAddress))
                 {
                     if (receiver is not null) await StopAsync(receiver);
                     receiver = null;
-                    status = "Aus";
                     retryAt = DateTime.UtcNow;
+                    previousAddress = wirelessAddress;
+                }
+
+                if (wirelessAddress is null)
+                {
+                    status = visible ? "Keine WLAN-Adresse verfügbar." : "Aus";
                 }
                 else
                 {
@@ -45,7 +53,7 @@ internal sealed class QuickShareReceiver(
                     if (receiver is null && DateTime.UtcNow >= retryAt)
                     {
                         status = "Quick Share startet …";
-                        try { receiver = Start(helper); }
+                        try { receiver = Start(helper, wirelessAddress); }
                         catch (Exception error) when (error is System.ComponentModel.Win32Exception
                             or InvalidOperationException or NetworkInformationException)
                         {
@@ -64,7 +72,7 @@ internal sealed class QuickShareReceiver(
         }
     }
 
-    private Process Start(string helper)
+    private Process Start(string helper, IPAddress wirelessAddress)
     {
         var info = new ProcessStartInfo(helper)
         {
@@ -91,7 +99,7 @@ internal sealed class QuickShareReceiver(
         };
         process.ErrorDataReceived += (_, args) =>
         {
-            if (args.Data is { Length: > 0 } text) logger.LogDebug("Quick Share: {Message}", text);
+            if (args.Data is { Length: > 0 } text) logger.LogInformation("Quick Share: {Message}", text);
         };
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();

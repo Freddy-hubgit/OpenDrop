@@ -129,17 +129,9 @@ builder.Services.AddHostedService<NearbyDevices>(_ => nearby);
 builder.Services.AddHostedService<QuickVisibility>(_ => quickVisibility);
 #endif
 #if OPENDROP_DESKTOP
-QuickShareReceiver? quickShare = null;
-if (lanAddress is not null)
-{
-    builder.Services.AddSingleton(sp => new QuickShareReceiver(
-        nearby, lanAddress, inbox, sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
-    builder.Services.AddHostedService<QuickShareReceiver>(sp =>
-    {
-        quickShare = sp.GetRequiredService<QuickShareReceiver>();
-        return quickShare;
-    });
-}
+builder.Services.AddSingleton(sp => new QuickShareReceiver(
+    nearby, inbox, sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
+builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
 #endif
 await using var app = builder.Build();
 
@@ -201,7 +193,7 @@ app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     : Results.NotFound());
 #if OPENDROP_DESKTOP
 app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
-    ? Results.Ok(new { status = quickShare?.Status ?? "Keine WLAN-Adresse verfügbar." })
+    ? Results.Ok(new { status = context.RequestServices.GetRequiredService<QuickShareReceiver>().Status })
     : Results.NotFound());
 #endif
 app.MapGet("/owner/nearby", (HttpContext context) => IsOwner(context)
