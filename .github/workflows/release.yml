@@ -13,6 +13,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Build Quick Share receiver
+        shell: pwsh
+        run: |
+          python -m pip install --target quickshare-dependencies zeroconf==0.154.0 cryptography==51.0.1 grpcio-tools==1.86.0 pyinstaller==6.22.3
+          if ($LASTEXITCODE -ne 0) { throw 'Quick Share dependencies could not be installed' }
+          ./src/OpenDrop.QuickShare/Build-Receiver.ps1 -Dependencies quickshare-dependencies -OutputDirectory quickshare-build
+          if ($LASTEXITCODE -ne 0) { throw 'Quick Share receiver build failed' }
       - name: Build Windows packages
         shell: pwsh
         run: |
@@ -25,6 +36,11 @@ jobs:
             if ($arch -eq 'x64') {
               Copy-Item ./tools/OpenDrop-QuickSettings.wh.cpp, ./tools/WinA-Verknuepfung.ps1 "dist/$rid"
             }
+            # Windows 11 on ARM can run the x64 receiver via emulation.
+            Copy-Item quickshare-build/dist/OpenDrop.QuickShare "dist/$rid/quickshare" -Recurse -ErrorAction Stop
+            if (!(Test-Path "dist/$rid/quickshare/OpenDrop.QuickShare.exe")) { throw "Quick Share receiver missing for $rid" }
+            $assembly = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path "dist/$rid/OpenDrop.Windows.dll").Path)
+            if ($assembly.Version -ne [version]($version + '.0')) { throw "Unexpected assembly version for $rid" }
             Compress-Archive -Path "dist/$rid/*" -DestinationPath "OpenDrop-Windows-$rid.zip"
           }
       - name: Publish release
