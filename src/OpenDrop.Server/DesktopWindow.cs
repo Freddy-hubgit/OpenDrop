@@ -6,7 +6,8 @@ internal sealed class DesktopWindow : Form
     private readonly CancellationTokenSource closed = new();
     private string? restartExecutable;
 
-    public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare, string? taskbarShortcut)
+    public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare, string? taskbarShortcut,
+        string? receiveFolder, string? folderPreference)
     {
         Text = "OpenDrop Windows";
         var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -18,7 +19,6 @@ internal sealed class DesktopWindow : Form
         BackColor = Color.FromArgb(16, 25, 35);
         ForeColor = Color.FromArgb(237, 243, 249);
         WindowState = FormWindowState.Maximized;
-        KeyPreview = true;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new(760, 760);
         MinimumSize = new(440, 480);
@@ -52,22 +52,20 @@ internal sealed class DesktopWindow : Form
                     "OpenDropWindows", "WebView2")
             }
         };
-        var home = new Button { Text = "Empfangsseite", AutoSize = true, Enabled = false };
-        home.Click += (_, _) =>
+        void GoHome()
         {
             connectedOrigin = null;
             certificatePin = null;
             webView.Source = owner;
-        };
+        }
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("OpenDrop öffnen", null, (_, _) => ShowWindow());
         var receiveFromTray = trayMenu.Items.Add("Dateien empfangen", null, (_, _) =>
         {
             ShowWindow();
-            home.PerformClick();
+            GoHome();
         });
         receiveFromTray.Enabled = false;
-        home.EnabledChanged += (_, _) => receiveFromTray.Enabled = home.Enabled;
         trayMenu.Items.Add("Fenster ausblenden", null, (_, _) => Hide());
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("OpenDrop beenden", null, (_, _) => Close());
@@ -78,64 +76,54 @@ internal sealed class DesktopWindow : Form
             tray.Dispose();
             trayMenu.Dispose();
         };
-        var full = new Button { Text = "Vollbild", AutoSize = true };
-        var fullScreen = false;
-        void ToggleFullScreen()
-        {
-            fullScreen = !fullScreen;
-            WindowState = FormWindowState.Normal;
-            FormBorderStyle = fullScreen ? FormBorderStyle.None : FormBorderStyle.Sizable;
-            if (fullScreen) Bounds = Screen.FromControl(this).Bounds;
-            else WindowState = FormWindowState.Maximized;
-            full.Text = fullScreen ? "Vollbild beenden" : "Vollbild";
-        }
-        full.Click += (_, _) => ToggleFullScreen();
-        KeyDown += (_, e) =>
-        {
-            if (e.KeyCode == Keys.F11 || (fullScreen && e.KeyCode == Keys.Escape))
-            {
-                ToggleFullScreen();
-                e.SuppressKeyPress = true;
-            }
-        };
-        foreach (var button in new[] { home, full })
-        {
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderColor = Color.FromArgb(65, 83, 107);
-            button.BackColor = Color.FromArgb(24, 39, 55);
-            button.ForeColor = ForeColor;
-        }
-        var update = new Label { AutoSize = true, MaximumSize = new(470, 0), Text = "Suche nach Updates …",
-            Padding = new(8, 7, 4, 0) };
-        var install = new Button { Text = "Installieren", AutoSize = true, Visible = false, FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(39, 83, 119), ForeColor = ForeColor };
         UpdatePackage? package = null;
         var installing = false;
-        FormClosing += (_, e) => e.Cancel = installing;
-        var checkUpdate = new Button { Text = "Updates prüfen", AutoSize = true, FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(24, 39, 55), ForeColor = ForeColor };
+        var checking = false;
+        var checkedOnce = false;
+        var updateMessage = "";
+        var version = typeof(DesktopWindow).Assembly.GetName().Version!.ToString(3);
+        FormClosing += (_, e) => { if (installing) e.Cancel = true; };
+        Controls.Add(webView);
+
+        void SendSettings()
+        {
+            if (IsDisposed || closed.IsCancellationRequested || webView.Source != owner) return;
+            webView.CoreWebView2.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version, receiveFolder, canChooseFolder = folderPreference is not null,
+                hasTaskbarStarter = taskbarShortcut is not null,
+                checking, installing, canInstall = package is not null, updateMessage
+            }));
+        }
+
+        void Notify(string message)
+        {
+            if (webView.Source == owner)
+                webView.CoreWebView2.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new { notice = message }));
+            else MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
         async Task CheckUpdatesAsync()
         {
-            checkUpdate.Enabled = false;
-            install.Visible = false;
+            if (checking || installing) return;
+            checkedOnce = checking = true;
             package = null;
-            update.Text = "Suche nach Updates …";
+            updateMessage = "Suche nach Updates …";
+            SendSettings();
             var result = await ReleaseUpdater.CheckAsync(closed.Token);
-            if (!IsDisposed && !closed.IsCancellationRequested)
-            {
-                package = result.Package;
-                update.Text = package is null ? result.Message : $"Version {package.Version.ToString(3)} bereit.";
-                install.Visible = package is not null;
-                checkUpdate.Enabled = true;
-            }
+            if (IsDisposed || closed.IsCancellationRequested) return;
+            package = result.Package;
+            updateMessage = package is null ? result.Message : $"Version {package.Version.ToString(3)} bereit.";
+            checking = false;
+            SendSettings();
         }
-        checkUpdate.Click += async (_, _) => await CheckUpdatesAsync();
-        install.Click += async (_, _) =>
+
+        async Task InstallUpdateAsync()
         {
-            if (package is not { } ready) return;
+            if (package is not { } ready || installing || checking) return;
             installing = true;
-            install.Enabled = checkUpdate.Enabled = false;
-            update.Text = $"Installiere Version {ready.Version.ToString(3)} …";
+            updateMessage = $"Installiere Version {ready.Version.ToString(3)} …";
+            SendSettings();
             try
             {
                 restartExecutable = await Task.Run(() => UpdateInstaller.Install(ready));
@@ -144,65 +132,84 @@ internal sealed class DesktopWindow : Form
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
             {
-                update.Text = $"Installation fehlgeschlagen: {error.Message}";
+                updateMessage = $"Installation fehlgeschlagen: {error.Message}";
             }
             finally
             {
                 installing = false;
-                if (!IsDisposed) install.Enabled = checkUpdate.Enabled = true;
+                SendSettings();
             }
-        };
-        var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Padding = new(4) };
-        toolbar.Controls.Add(home);
-        toolbar.Controls.Add(full);
-        toolbar.Controls.Add(status);
-        toolbar.Controls.Add(checkUpdate);
-        toolbar.Controls.Add(update);
-        toolbar.Controls.Add(install);
-        if (taskbarShortcut is not null)
-        {
-            var taskbar = new Button { Text = "Taskleisten-Starter", AutoSize = true };
-            taskbar.Click += (_, _) =>
-            {
-                try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{taskbarShortcut}\""); }
-                catch (System.ComponentModel.Win32Exception) { update.Text = "Der Taskleisten-Starter konnte nicht angezeigt werden."; }
-            };
-            toolbar.Controls.Add(taskbar);
         }
-        var version = typeof(DesktopWindow).Assembly.GetName().Version!.ToString(3);
-        var versionInfo = new Label
+
+        void ChooseReceiveFolder()
         {
-            Text = $"Version {version}", AutoSize = true, Padding = new(10, 7, 6, 0)
-        };
-        toolbar.Controls.Add(versionInfo);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        layout.Controls.Add(toolbar, 0, 0);
-        layout.Controls.Add(webView, 0, 1);
-
-        Controls.Add(layout);
+            if (folderPreference is null || installing) return;
+            using var picker = new FolderBrowserDialog
+            {
+                Description = "Empfangsordner auswählen",
+                UseDescriptionForTitle = true,
+                SelectedPath = receiveFolder ?? WindowsDownloads.GetPath()
+            };
+            if (picker.ShowDialog(this) != DialogResult.OK ||
+                string.Equals(picker.SelectedPath, receiveFolder, StringComparison.OrdinalIgnoreCase)) return;
+            if (MessageBox.Show(this, "OpenDrop neu starten und den ausgewählten Empfangsordner verwenden?",
+                Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            try
+            {
+                ReceiveFolderPreference.Save(folderPreference, picker.SelectedPath);
+                restartExecutable = Application.ExecutablePath;
+                Close();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Notify("Der Empfangsordner konnte nicht gespeichert werden.");
+            }
+        }
 
         Shown += async (_, _) =>
         {
-            var updateTask = CheckUpdatesAsync();
             try
             {
                 await webView.EnsureCoreWebView2Async();
                 if (IsDisposed || closed.IsCancellationRequested) return;
                 webView.CoreWebView2.WebMessageReceived += async (_, e) =>
                 {
-                    if (e.Source != owner.AbsoluteUri) return;
                     string value;
                     try { value = e.TryGetWebMessageAsString(); }
                     catch (ArgumentException) { return; }
+                    if (value == "home" && IsAppUrl(e.Source))
+                    {
+                        GoHome();
+                        return;
+                    }
+                    if (e.Source != owner.AbsoluteUri) return;
+                    switch (value)
+                    {
+                        case "settings-init":
+                            SendSettings();
+                            if (!checkedOnce) await CheckUpdatesAsync();
+                            return;
+                        case "settings-update-check":
+                            await CheckUpdatesAsync();
+                            return;
+                        case "settings-update-install":
+                            await InstallUpdateAsync();
+                            return;
+                        case "settings-folder":
+                            ChooseReceiveFolder();
+                            return;
+                        case "settings-taskbar":
+                            if (taskbarShortcut is not null)
+                                try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{taskbarShortcut}\""); }
+                                catch (System.ComponentModel.Win32Exception) { Notify("Der Taskleisten-Starter konnte nicht angezeigt werden."); }
+                            return;
+                    }
                     if (value.StartsWith("receipt:", StringComparison.Ordinal))
                     {
                         var path = inbox?.GetReceiptPath(value[8..]);
                         if (path is not null && File.Exists(path))
                             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
-                        else status.Text = "Die empfangene Datei wurde verschoben oder gelöscht.";
+                        else Notify("Die empfangene Datei wurde verschoben oder gelöscht.");
                         return;
                     }
                     if (value.StartsWith("quick-share-send:", StringComparison.Ordinal))
@@ -211,7 +218,7 @@ internal sealed class DesktopWindow : Form
                         if (quickShare?.CanSend(id) != true) return;
                         using var picker = new OpenFileDialog { Title = "Datei für Quick Share auswählen" };
                         if (picker.ShowDialog(this) == DialogResult.OK && !quickShare.Send(id, picker.FileName))
-                            status.Text = "Das Quick-Share-Gerät ist nicht mehr erreichbar.";
+                            Notify("Das Quick-Share-Gerät ist nicht mehr erreichbar.");
                         return;
                     }
                     if (!Uri.TryCreate(value, UriKind.Absolute, out var invitation) ||
@@ -222,7 +229,7 @@ internal sealed class DesktopWindow : Form
                     try { await webView.CoreWebView2.ClearServerCertificateErrorActionsAsync(); }
                     catch (System.Runtime.InteropServices.COMException)
                     {
-                        status.Text = "Die Zertifikatprüfung konnte nicht vorbereitet werden.";
+                        Notify("Die Zertifikatprüfung konnte nicht vorbereitet werden.");
                         return;
                     }
                     if (IsDisposed) return;
@@ -252,18 +259,23 @@ internal sealed class DesktopWindow : Form
                     e.Handled = true;
                     if (IsAppUrl(e.Uri)) webView.CoreWebView2.Navigate(e.Uri);
                 };
-                webView.NavigationCompleted += (_, e) => status.Text =
-                    e.IsSuccess ? "" : $"Die Seite konnte nicht geladen werden ({e.WebErrorStatus}).";
-                home.Enabled = true;
+                webView.NavigationCompleted += (_, e) =>
+                {
+                    if (!e.IsSuccess) Notify($"Die Seite konnte nicht geladen werden ({e.WebErrorStatus}).");
+                };
+                receiveFromTray.Enabled = true;
                 webView.Source = owner;
             }
             catch (Exception error)
             {
                 if (!IsDisposed && !closed.IsCancellationRequested)
+                {
                     status.Text = $"WebView2 konnte nicht gestartet werden ({error.GetType().Name}).";
+                    webView.Visible = false;
+                    Controls.Add(status);
+                }
             }
 
-            await updateTask;
         };
         FormClosed += (_, _) => closed.Cancel();
     }
@@ -295,7 +307,7 @@ internal sealed class DesktopWindow : Form
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     public static Task<string?> ShowAsync(string url, string? startupError = null,
-        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool prepareTaskbarLauncher = false)
+        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool prepareTaskbarLauncher = false, string? receiveFolder = null, string? folderPreference = null)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -306,7 +318,7 @@ internal sealed class DesktopWindow : Form
                 var taskbarShortcut = prepareTaskbarLauncher ? TaskbarLauncher.Prepare(Application.ExecutablePath) : null;
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
-                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut);
+                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut, receiveFolder, folderPreference);
                 if (registerWindow is not null)
                 {
                     _ = window.Handle;

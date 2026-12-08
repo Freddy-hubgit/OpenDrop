@@ -12,3 +12,5 @@ navigationButtons.forEach((button, selected) => {
     navigationViews[selected].querySelector('h1').focus();
   });
 });
+
+document.querySelector('#home-button').addEventListener('click', () => navigationButtons[0].click());

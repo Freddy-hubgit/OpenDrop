@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
   <script src="/dashboard.js" defer></script>
+  <script src="/settings.js" defer></script>
   <script src="/owner.js" defer></script>
   <script src="/nearby.js" defer></script>
   <script src="/requests.js" defer></script>
@@ -14,13 +15,14 @@
 <body class="dashboard">
   <div class="workspace">
     <aside class="sidebar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">↓</span><span>OpenDrop<small>Windows</small></span></div>
+      <div class="brand"><button class="brand-mark" id="home-button" type="button" aria-label="Zur Empfangsseite" title="Zur Empfangsseite">⌂</button><span>OpenDrop<small>Windows</small></span></div>
       <nav class="navigation" aria-label="App-Menü">
         <button type="button" aria-controls="receive-view" aria-current="page"><span aria-hidden="true">↓</span>Empfangen</button>
         <button type="button" aria-controls="devices-view"><span aria-hidden="true">◎</span>Geräte in der Nähe</button>
         <button type="button" aria-controls="friends-view"><span aria-hidden="true">♡</span>Freunde</button>
         <button type="button" aria-controls="history-view"><span aria-hidden="true">≡</span>Übertragungen</button>
         <button type="button" aria-controls="diagnostics-view"><span aria-hidden="true">⌁</span>AirDrop-Diagnose</button>
+        <button id="settings-navigation" type="button" aria-controls="settings-view" hidden><span aria-hidden="true">⚙</span>Einstellungen</button>
       </nav>
     </aside>
     <main>
@@ -99,6 +101,36 @@
           <ul id="airdrop-adapters"></ul>
         </div>
       </section>
+      <section id="settings-view" aria-labelledby="settings-heading" hidden>
+        <h1 id="settings-heading" tabindex="-1">Einstellungen</h1>
+        <div class="settings-grid">
+          <div class="card">
+            <h2>Empfangsordner</h2>
+            <p id="settings-folder-path" class="settings-path"></p>
+            <div class="actions">
+              <button id="settings-folder" type="button" disabled>Ordner auswählen</button>
+            </div>
+            <p id="settings-folder-note"></p>
+          </div>
+          <div class="card">
+            <h2>Updates</h2>
+            <p id="settings-version"></p>
+            <p id="settings-update-status" role="status"></p>
+            <div class="actions">
+              <button id="settings-update-check" type="button" disabled>Updates prüfen</button>
+              <button id="settings-update-install" type="button" hidden>Installieren</button>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Taskleiste</h2>
+            <p>Hefte den Starter einmal an, damit die Taskleiste auch nach Updates die aktuelle Version öffnet.</p>
+            <div class="actions">
+              <button id="settings-taskbar" class="secondary-button" type="button" disabled>Taskleisten-Starter anzeigen</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <p id="desktop-notice" role="status"></p>
       <p id="request-status" class="request-status" role="status"></p>
       <dialog id="incoming-request" aria-labelledby="incoming-title">
         <h2 id="incoming-title">Verbindungsanfrage</h2>

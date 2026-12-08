@@ -17,7 +17,7 @@ body.dashboard {
 .sidebar { background: var(--sidebar); border-right: 1px solid var(--border); padding: 1.4rem 1rem; }
 .brand { display: flex; align-items: center; gap: .75rem; margin: .25rem .4rem 2rem; font-size: 1.2rem; font-weight: 720; line-height: 1.2; }
 .brand small { display: block; margin-top: .2rem; color: var(--muted); font-size: .75rem; font-weight: 500; }
-.brand-mark { display: grid; place-items: center; width: 2.45rem; height: 2.45rem; border-radius: .75rem; color: #22162e; background: var(--accent); font-size: 1.5rem; }
+.workspace .brand-mark { padding: 0; flex: 0 0 2.45rem; display: grid; place-items: center; width: 2.45rem; height: 2.45rem; border-radius: .75rem; color: #22162e; background: var(--accent); font-size: 1.5rem; }
 .navigation { display: grid; gap: .35rem; }
 .workspace .navigation button { display: flex; align-items: center; gap: .65rem; width: 100%; background: transparent; color: var(--muted); text-align: left; font-size: .9rem; }
 .navigation button span { width: 1.15rem; text-align: center; font-size: 1.1rem; }
@@ -72,3 +72,7 @@ body.dashboard {
 .transfer-card p { color: var(--muted); overflow-wrap: anywhere; }
 .transfer-card h2 { overflow-wrap: anywhere; }
 #quick-share-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
+
+.settings-grid { display: grid; gap: 1rem; }
+.settings-path { overflow-wrap: anywhere; }
+#desktop-notice { margin-top: 1rem; }

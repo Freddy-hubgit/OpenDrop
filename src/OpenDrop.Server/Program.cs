@@ -103,9 +103,11 @@ builder.WebHost.ConfigureKestrel(server =>
             https => https.ServerCertificateChain = certificateChain));
 });
 
-var inbox = Path.GetFullPath(settings["Inbox"] ?? WindowsDownloads.GetPath());
 var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows");
+var folderPreference = settings["Inbox"] is null ? Path.Combine(friendDirectory, "receive-folder.txt") : null;
+var inbox = Path.GetFullPath(settings["Inbox"] ??
+    (folderPreference is null ? null : ReceiveFolderPreference.Read(folderPreference)) ?? WindowsDownloads.GetPath());
 var store = new Inbox(inbox, friendDirectory);
 Invitation CreateInvitation()
 {
@@ -380,6 +382,7 @@ try
     if (quickBackground) quickVisibility.Apply(quickCommand);
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
         transferUrl: transferUrl, startHidden: quickBackground, inbox: store,
+        receiveFolder: inbox, folderPreference: folderPreference,
         quickShare: app.Services.GetRequiredService<QuickShareReceiver>(), prepareTaskbarLauncher: port == 5180,
         registerWindow: show =>
         {

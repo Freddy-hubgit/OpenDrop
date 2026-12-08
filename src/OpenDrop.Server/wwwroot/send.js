@@ -52,3 +52,9 @@ form.addEventListener('submit', event => {
   };
   upload.send(file);
 });
+
+const returnToOpenDrop = document.querySelector('#return-to-opendrop');
+if (window.chrome?.webview && returnToOpenDrop) {
+  returnToOpenDrop.hidden = false;
+  returnToOpenDrop.addEventListener('click', () => window.chrome.webview.postMessage('home'));
+}
