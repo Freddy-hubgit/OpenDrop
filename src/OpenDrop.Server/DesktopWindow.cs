@@ -6,7 +6,7 @@ internal sealed class DesktopWindow : Form
     private readonly CancellationTokenSource closed = new();
     private string? restartExecutable;
 
-    public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare)
+    public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare, string? taskbarShortcut)
     {
         Text = "OpenDrop Windows";
         var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -159,6 +159,16 @@ internal sealed class DesktopWindow : Form
         toolbar.Controls.Add(checkUpdate);
         toolbar.Controls.Add(update);
         toolbar.Controls.Add(install);
+        if (taskbarShortcut is not null)
+        {
+            var taskbar = new Button { Text = "Taskleisten-Starter", AutoSize = true };
+            taskbar.Click += (_, _) =>
+            {
+                try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{taskbarShortcut}\""); }
+                catch (System.ComponentModel.Win32Exception) { update.Text = "Der Taskleisten-Starter konnte nicht angezeigt werden."; }
+            };
+            toolbar.Controls.Add(taskbar);
+        }
         var version = typeof(DesktopWindow).Assembly.GetName().Version!.ToString(3);
         var versionInfo = new Label
         {
@@ -285,7 +295,7 @@ internal sealed class DesktopWindow : Form
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     public static Task<string?> ShowAsync(string url, string? startupError = null,
-        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool updatePinnedShortcut = false)
+        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool prepareTaskbarLauncher = false)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -293,10 +303,10 @@ internal sealed class DesktopWindow : Form
             try
             {
                 _ = SetCurrentProcessExplicitAppUserModelID("OpenDrop.Windows");
-                if (updatePinnedShortcut) TaskbarShortcut.Refresh(Application.ExecutablePath);
+                var taskbarShortcut = prepareTaskbarLauncher ? TaskbarLauncher.Prepare(Application.ExecutablePath) : null;
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
-                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare);
+                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut);
                 if (registerWindow is not null)
                 {
                     _ = window.Handle;

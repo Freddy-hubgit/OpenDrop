@@ -29,6 +29,11 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected tag vMAJOR.MINOR.PATCH' }
+          $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $icon = (Resolve-Path src/OpenDrop.Server/OpenDrop.ico).Path
+          $launcherSource = (Resolve-Path src/OpenDrop.Launcher/Program.cs).Path
+          & $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll "/win32icon:$icon" /out:OpenDrop.Launcher.exe $launcherSource
+          if ($LASTEXITCODE -ne 0) { throw 'Taskbar launcher build failed' }
           foreach ($arch in @('x64', 'arm64')) {
             $rid = "win-$arch"
             dotnet publish ./src/OpenDrop.Server -c Release -p:DesktopBuild=true "-p:Version=$version" -r $rid --self-contained true -o "dist/$rid"
@@ -36,6 +41,7 @@ jobs:
             if ($arch -eq 'x64') {
               Copy-Item ./tools/OpenDrop-QuickSettings.wh.cpp, ./tools/WinA-Verknuepfung.ps1 "dist/$rid"
             }
+            Copy-Item ./OpenDrop.Launcher.exe "dist/$rid" -ErrorAction Stop
             # Windows 11 on ARM can run the x64 receiver via emulation.
             Copy-Item quickshare-build/dist/OpenDrop.QuickShare "dist/$rid/quickshare" -Recurse -ErrorAction Stop
             if (!(Test-Path "dist/$rid/quickshare/OpenDrop.QuickShare.exe")) { throw "Quick Share receiver missing for $rid" }
