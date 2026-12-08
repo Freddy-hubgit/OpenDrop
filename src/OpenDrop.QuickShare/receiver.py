@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+from ctypes import wintypes
 from pathlib import Path
 
 from nearshare.core.connection import Events, InboundConnection, build_endpoint_info, random_endpoint_id
@@ -17,7 +18,7 @@ log = logging.getLogger("OpenDrop.QuickShare")
 MAX_FILE_SIZE = 100 * 1024 * 1024
 
 
-def confirm(request):
+def confirm(request, dialog_thread):
     if len(request.files) != 1 or request.total_size > MAX_FILE_SIZE:
         return False
     file = request.files[0]
@@ -28,8 +29,27 @@ def confirm(request):
         f"Code: {request.pin}\n"
         "Stimmt der Code auf beiden Geräten überein?"
     )
-    flags = 0x4 | 0x20 | 0x100 | 0x10000  # Yes/No, question, default No, foreground
-    return ctypes.windll.user32.MessageBoxW(None, message, "OpenDrop · Quick Share", flags) == 6
+    dialog_thread.append(ctypes.windll.kernel32.GetCurrentThreadId())
+    flags = 0x1 | 0x20 | 0x100 | 0x10000  # OK/Cancel, question, default Cancel, foreground
+    return ctypes.windll.user32.MessageBoxW(None, message, "OpenDrop · Quick Share", flags) == 1
+
+
+def close_confirmation(thread_id):
+    user32 = ctypes.windll.user32
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumThreadWindows.argtypes = [wintypes.DWORD, callback_type, wintypes.LPARAM]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    @callback_type
+    def close_dialog(window, _):
+        name = ctypes.create_unicode_buffer(32)
+        user32.GetClassNameW(window, name, len(name))
+        if name.value == "#32770":
+            user32.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE, equivalent to Cancel
+        return True
+
+    user32.EnumThreadWindows(thread_id, close_dialog, 0)
 
 
 class Receiver:
@@ -42,8 +62,16 @@ class Receiver:
     async def accept(self, request):
         if self.prompt is not None and not self.prompt.done():
             return False
-        self.prompt = asyncio.create_task(asyncio.to_thread(confirm, request))
-        return await asyncio.shield(self.prompt)
+        dialog_thread = []
+        self.prompt = asyncio.create_task(asyncio.to_thread(confirm, request, dialog_thread))
+        try:
+            return await asyncio.shield(self.prompt)
+        except asyncio.CancelledError:
+            while not self.prompt.done():
+                if dialog_thread:
+                    close_confirmation(dialog_thread[0])
+                await asyncio.sleep(0.05)
+            raise
 
     def complete(self, sender, paths):
         for path in paths:
