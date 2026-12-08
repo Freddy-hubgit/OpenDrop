@@ -19,7 +19,8 @@ class WifiAdvertisement:
         self.instance = instance
         self.port = port
         self.host = f"{instance.split('.')[0]}.local."
-        self.txt = bytes([len(endpoint_info)]) + endpoint_info.encode("ascii")
+        txt_entry = f"n={endpoint_info}".encode("ascii")
+        self.txt = bytes([len(txt_entry)]) + txt_entry
         self.socket = None
         self.reader = None
 
