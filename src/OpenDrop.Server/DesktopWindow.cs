@@ -296,6 +296,25 @@ internal sealed class DesktopWindow : Form
         catch (UnauthorizedAccessException) { }
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || SystemInformation.HighContrast) return;
+
+        const int useImmersiveDarkMode = 20;
+        const int captionColor = 35;
+        const int captionTextColor = 36;
+        var enabled = 1;
+        _ = DwmSetWindowAttribute(Handle, useImmersiveDarkMode, in enabled, sizeof(int));
+        var background = ColorTranslator.ToWin32(Color.FromArgb(24, 24, 33));
+        var foreground = ColorTranslator.ToWin32(Color.FromArgb(245, 242, 250));
+        _ = DwmSetWindowAttribute(Handle, captionColor, in background, sizeof(int));
+        _ = DwmSetWindowAttribute(Handle, captionTextColor, in foreground, sizeof(int));
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll", ExactSpelling = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, in int value, int size);
+
     private void ShowWindow()
     {
         Show();
