@@ -195,6 +195,11 @@ app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
 app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
     ? Results.Ok(new { status = context.RequestServices.GetRequiredService<QuickShareReceiver>().Status })
     : Results.NotFound());
+app.MapGet("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver) =>
+    IsOwner(context) ? Results.Ok(new { request = receiver.GetRequest() }) : Results.NotFound());
+app.MapPost("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver,
+    QuickShareReceiver.Decision decision) => IsOwnerAction(context)
+        ? Results.Ok(new { applied = receiver.Respond(decision) }) : Results.NotFound());
 #endif
 app.MapGet("/owner/nearby", (HttpContext context) => IsOwner(context)
     ? Results.Ok(nearby.Snapshot())
@@ -373,7 +378,11 @@ try
     if (port == 5180) DesktopWindow.RememberQuickLaunch();
     if (quickBackground) quickVisibility.Apply(quickCommand);
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
-        transferUrl: transferUrl, startHidden: quickBackground, registerWindow: quickVisibility.RegisterWindow);
+        transferUrl: transferUrl, startHidden: quickBackground, registerWindow: show =>
+        {
+            quickVisibility.RegisterWindow(show);
+            app.Services.GetRequiredService<QuickShareReceiver>().RegisterWindow(show);
+        });
     await app.StopAsync();
     if (restartExecutable is not null)
     {

@@ -264,6 +264,9 @@ internal sealed class DesktopWindow : Form
         Activate();
     }
 
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     public static Task<string?> ShowAsync(string url, string? startupError = null,
         string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null)
     {
@@ -272,6 +275,7 @@ internal sealed class DesktopWindow : Form
         {
             try
             {
+                _ = SetCurrentProcessExplicitAppUserModelID("OpenDrop.Windows");
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 using var window = new DesktopWindow(url, startupError, transferUrl);

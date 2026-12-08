@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 
 internal sealed class QuickShareReceiver(
     NearbyDevices nearby, string inbox, ILogger<QuickShareReceiver> logger)
@@ -7,6 +8,89 @@ internal sealed class QuickShareReceiver(
 {
     private volatile string status = "Aus";
     public string Status => status;
+
+    private static readonly JsonSerializerOptions Protocol = new(JsonSerializerDefaults.Web);
+    private readonly object requestLock = new();
+    private Process? currentProcess;
+    private PendingRequest? pending;
+    private Func<bool>? showWindow;
+
+    public void RegisterWindow(Func<bool> show)
+    {
+        bool needsWindow;
+        lock (requestLock)
+        {
+            showWindow = show;
+            needsWindow = pending is not null;
+        }
+        if (needsWindow) show();
+    }
+
+    public PendingRequest? GetRequest()
+    {
+        lock (requestLock) return nearby.IsVisible ? pending : null;
+    }
+
+    public bool Respond(Decision decision)
+    {
+        lock (requestLock)
+        {
+            if (!nearby.IsVisible || currentProcess is null || pending?.Id != decision.Id) return false;
+            try
+            {
+                currentProcess.StandardInput.WriteLine(decision.Id + (decision.Accept ? " accept" : " decline"));
+                currentProcess.StandardInput.Flush();
+                pending = null;
+                return true;
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException)
+            {
+                pending = null;
+                return false;
+            }
+        }
+    }
+
+    private void OnOutput(Process process, string? line)
+    {
+        if (line is null) return;
+        Func<bool>? raise = null;
+        lock (requestLock)
+        {
+            if (currentProcess != process) return;
+            if (line == "READY") status = "Im WLAN angekündigt";
+            else if (line.StartsWith("CLOSED ", StringComparison.Ordinal) && pending?.Id == line[7..])
+                pending = null;
+            else if (line.StartsWith("REQUEST ", StringComparison.Ordinal) && line.Length < 4096)
+            {
+                try
+                {
+                    var request = JsonSerializer.Deserialize<PendingRequest>(line[8..], Protocol);
+                    if (nearby.IsVisible && request is not null && Guid.TryParseExact(request.Id, "N", out _) &&
+                        request.Pin is { Length: 4 } && request.Pin.All(char.IsAsciiDigit))
+                    {
+                        pending = request;
+                        raise = showWindow;
+                    }
+                }
+                catch (JsonException error) { logger.LogDebug(error, "Invalid Quick Share request"); }
+            }
+        }
+        raise?.Invoke();
+    }
+
+    private void Forget(Process process)
+    {
+        lock (requestLock)
+        {
+            if (currentProcess != process) return;
+            currentProcess = null;
+            pending = null;
+        }
+    }
+
+    internal sealed record PendingRequest(string Id, string Sender, string Name, long Size, string Pin);
+    internal sealed record Decision(string Id, bool Accept);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -43,6 +127,7 @@ internal sealed class QuickShareReceiver(
                 {
                     if (receiver is { HasExited: true })
                     {
+                        Forget(receiver);
                         receiver.Dispose();
                         receiver = null;
                         status = "Quick Share konnte nicht gestartet werden.";
@@ -85,10 +170,8 @@ internal sealed class QuickShareReceiver(
         info.ArgumentList.Add(inbox);
         info.ArgumentList.Add("OpenDrop " + Environment.MachineName);
         var process = Process.Start(info) ?? throw new InvalidOperationException("Quick Share did not start.");
-        process.OutputDataReceived += (_, args) =>
-        {
-            if (args.Data == "READY") status = "Im WLAN angekündigt";
-        };
+        lock (requestLock) currentProcess = process;
+        process.OutputDataReceived += (_, args) => OnOutput(process, args.Data);
         process.ErrorDataReceived += (_, args) =>
         {
             if (args.Data is { Length: > 0 } text) logger.LogInformation("Quick Share: {Message}", text);
@@ -98,8 +181,9 @@ internal sealed class QuickShareReceiver(
         return process;
     }
 
-    private static async Task StopAsync(Process receiver)
+    private async Task StopAsync(Process receiver)
     {
+        Forget(receiver);
         using (receiver)
         {
             if (receiver.HasExited) return;

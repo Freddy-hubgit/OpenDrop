@@ -11,6 +11,8 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>OpenDrop.Windows</AssemblyName>
     <ApplicationIcon>OpenDrop.ico</ApplicationIcon>
+    <Product>OpenDrop Windows</Product>
+    <Description>OpenDrop Windows</Description>
     <DefineConstants>$(DefineConstants);OPENDROP_DESKTOP</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(DesktopBuild)' != 'true'">

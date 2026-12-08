@@ -20,6 +20,6 @@ Get-ChildItem -LiteralPath $generated -Filter '*_pb2.py' | ForEach-Object {
 }
 python -m PyInstaller --noconfirm --clean --onedir --name OpenDrop.QuickShare --paths $env:PYTHONPATH `
     --distpath (Join-Path $out 'dist') --workpath (Join-Path $out 'work') --specpath $out `
-    --collect-submodules zeroconf --add-data "$(Join-Path $stage 'LICENSE-NearShare'):." `
+    --version-file (Join-Path $PSScriptRoot 'WindowsVersionInfo.txt') --collect-submodules zeroconf --add-data "$(Join-Path $stage 'LICENSE-NearShare'):." `
     --add-data "$(Join-Path $stage 'THIRD-PARTY-NOTICES'):." (Join-Path $stage 'receiver.py')
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

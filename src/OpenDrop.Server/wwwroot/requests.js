@@ -2,6 +2,8 @@ const requestDialog = document.querySelector('#incoming-request');
 const requestText = document.querySelector('#incoming-text');
 const transferStatus = document.querySelector('#request-status');
 let incomingId;
+let isQuickShare = false;
+const incomingTitle = document.querySelector('#incoming-title');
 const friendOffer = document.querySelector('#friend-offer');
 const friendOfferLabel = document.querySelector('#friend-offer-label');
 let sendingRequest = false;
@@ -66,30 +68,48 @@ async function askDevice(peer, addFriend = false) {
 async function pollIncoming() {
   if (!asking) {
     try {
-      const requests = await connectionApi('/owner/requests');
-      const request = requests.find(item => item.id === incomingId) ?? requests[0];
-      if (asking) { setTimeout(pollIncoming, 1800); return; }
+      const quick = await fetch('/owner/quick-share/request').then(response =>
+        response.ok ? response.json() : null).catch(() => null);
+      const requests = quick?.request ? [] : await connectionApi('/owner/requests');
+      const request = quick?.request ?? requests.find(item => item.id === incomingId) ?? requests[0];
+      if (asking) { setTimeout(pollIncoming, 1000); return; }
+      isQuickShare = Boolean(quick?.request);
+      incomingTitle.textContent = isQuickShare ? 'Quick-Share-Anfrage' : 'Verbindungsanfrage';
       if (!request) {
         if (requestDialog.open) requestDialog.close();
         incomingId = undefined;
       } else {
         if (incomingId !== request.id) friendOffer.checked = false;
-        friendOfferLabel.hidden = !request.addFriend;
+        friendOfferLabel.hidden = isQuickShare || !request.addFriend;
         incomingId = request.id;
-        requestText.textContent = request.name + ' möchte sich verbinden. Vergleicht den Code ' +
-          request.code + ' persönlich oder telefonisch, bevor du annimmst.' +
-          (request.addFriend ? ' Das Gerät möchte außerdem als Freund gespeichert werden.' : '');
-        if (!requestDialog.open) requestDialog.showModal();
+        requestText.textContent = isQuickShare
+          ? request.sender + ' möchte „' + request.name + '“ (' + request.size.toLocaleString('de-DE') +
+            ' Byte) senden. Bestätige nur, wenn beide Geräte den PIN ' + request.pin + ' anzeigen.'
+          : request.name + ' möchte sich verbinden. Vergleicht den Code ' +
+            request.code + ' persönlich oder telefonisch, bevor du annimmst.' +
+            (request.addFriend ? ' Das Gerät möchte außerdem als Freund gespeichert werden.' : '');
+        if (!requestDialog.open) {
+          requestDialog.showModal();
+          if (isQuickShare) document.querySelector('#request-decline').focus();
+        }
       }
     } catch { }
   }
-  setTimeout(pollIncoming, 1800);
+  setTimeout(pollIncoming, 1000);
 }
 
 async function respond(accept) {
   if (!incomingId || asking) return;
   asking = true;
   try {
+    if (isQuickShare) {
+      const result = await connectionApi('/owner/quick-share/request', { id: incomingId, accept });
+      transferStatus.textContent = !result.applied ? 'Die Quick-Share-Anfrage ist abgelaufen.'
+        : accept ? 'Quick-Share-Übertragung angenommen.' : 'Quick-Share-Anfrage abgelehnt.';
+      incomingId = undefined;
+      requestDialog.close();
+      return;
+    }
     const result = await connectionApi('/owner/requests/respond', { id: incomingId, accept, addFriend: accept && !friendOfferLabel.hidden && friendOffer.checked });
     if (result.state === 'friend-save-failed') {
       requestText.textContent = 'Die Freundesliste konnte nicht gespeichert werden. Du kannst ohne Freundschaft annehmen.';

@@ -9,7 +9,7 @@ Das Testbuild empfängt einzelne Dateien bis 100 MiB über das lokale Netzwerk.
 OpenDrop startet den mitgelieferten Empfänger nur bei aktiver allgemeiner
 WLAN-Sichtbarkeit. Der Empfänger sendet seine mDNS-Ankündigung direkt über die gewählte WLAN-Schnittstelle. Windows-Bluetooth-Ankündigungen
 sind in diesem Build noch nicht implementiert. Die Bestätigung erfolgt über
-einen Windows-Dialog mit dem Quick-Share-Code. Vollständig empfangene Dateien
+den PIN-Dialog im OpenDrop-Fenster. Vollständig empfangene Dateien
 landen im eingerichteten OpenDrop-Empfangsordner.
 
 Zum Bauen Python und die Bibliotheken zeroconf, cryptography, grpcio-tools und
