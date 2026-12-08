@@ -1,10 +1,40 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
-internal sealed class Inbox(string folder)
+internal sealed class Inbox
 {
-    private readonly ConcurrentQueue<Receipt> receipts = new();
+    private const int HistoryLimit = 20;
+    private readonly object gate = new();
+    private readonly string folder;
+    private readonly string historyPath;
+    private readonly string mutexName;
+    private Receipt[] receipts = [];
+    private volatile bool historySaveFailed;
 
-    public Receipt[] RecentReceipts() => receipts.ToArray();
+    public Inbox(string folder, string dataDirectory)
+    {
+        this.folder = folder;
+        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (OperatingSystem.IsWindows()) normalized = normalized.ToUpperInvariant();
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+        historyPath = Path.Combine(dataDirectory, $"transfers-{key}.json");
+        var statePath = Path.GetFullPath(historyPath);
+        if (OperatingSystem.IsWindows()) statePath = statePath.ToUpperInvariant();
+        mutexName = "OpenDrop-History-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(statePath)));
+        try { receipts = ReadHistory(); }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+        {
+            historySaveFailed = true;
+        }
+    }
+
+    public Receipt[] RecentReceipts()
+    {
+        lock (gate) return receipts.ToArray();
+    }
+
+    public bool HistorySaveFailed => historySaveFailed;
 
     public void RecordQuickShare(string name, long bytes, string? sender)
     {
@@ -14,18 +44,74 @@ internal sealed class Inbox(string folder)
 
     public string? GetReceiptPath(string id)
     {
-        var receipt = receipts.FirstOrDefault(item => item.Id == id);
+        Receipt? receipt;
+        lock (gate) receipt = receipts.FirstOrDefault(item => item.Id == id);
         return receipt is not null && IsValidNameForStorage(receipt.StoredName)
             ? Path.Combine(folder, receipt.StoredName) : null;
     }
 
-    private static bool IsValidNameForStorage(string name) =>
+    private static bool IsValidNameForStorage(string? name) =>
+        name is { Length: > 0 } && name is not "." and not ".." &&
         Path.GetFileName(name) == name && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+
+    private Receipt[] ReadHistory()
+    {
+        try
+        {
+            using var stream = File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return (JsonSerializer.Deserialize<Receipt[]>(stream) ?? [])
+                .Where(receipt => receipt is not null && Guid.TryParseExact(receipt.Id, "N", out _) &&
+                    IsValidNameForStorage(receipt.StoredName))
+                .TakeLast(HistoryLimit).ToArray();
+        }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
+    }
 
     private void AddReceipt(Receipt receipt)
     {
-        receipts.Enqueue(receipt);
-        if (receipts.Count > 20) receipts.TryDequeue(out _);
+        lock (gate)
+        {
+            receipts = [.. receipts.TakeLast(HistoryLimit - 1), receipt];
+            var temporary = historyPath + $".{Guid.NewGuid():N}.part";
+            try
+            {
+                using var mutex = new Mutex(false, mutexName);
+                bool acquired;
+                try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(1)); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired)
+                {
+                    historySaveFailed = true;
+                    return;
+                }
+                try
+                {
+                    var merged = ReadHistory().Concat(receipts)
+                        .DistinctBy(item => item.Id)
+                        .OrderBy(item => item.ReceivedAt).TakeLast(HistoryLimit).ToArray();
+                    Directory.CreateDirectory(Path.GetDirectoryName(historyPath)!);
+                    using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                    {
+                        JsonSerializer.Serialize(stream, merged);
+                        stream.Flush(flushToDisk: true);
+                    }
+                    File.Move(temporary, historyPath, overwrite: true);
+                    receipts = merged;
+                    historySaveFailed = false;
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+            catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+            {
+                historySaveFailed = true;
+            }
+            finally
+            {
+                try { File.Delete(temporary); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     // The original name is metadata only. Disk names always begin with a server-generated ID.

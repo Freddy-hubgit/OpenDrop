@@ -104,7 +104,9 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 
 var inbox = Path.GetFullPath(settings["Inbox"] ?? WindowsDownloads.GetPath());
-var store = new Inbox(inbox);
+var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows");
+var store = new Inbox(inbox, friendDirectory);
 Invitation CreateInvitation()
 {
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -118,8 +120,6 @@ Invitation CreateInvitation()
 var activeInvitation = CreateInvitation();
 using var uploadSlot = new SemaphoreSlim(1);
 var certificatePin = appOnlyTls ? certificate!.GetCertHashString(HashAlgorithmName.SHA256) : null;
-var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows");
 var friends = new FriendBook(friendDirectory);
 var nearby = new NearbyDevices(lanAddress is null ? null : transferUrl, certificatePin, friends);
 var connections = new ConnectionRequests(certificatePin, transferUrl, friends);
@@ -179,7 +179,7 @@ app.MapGet("/owner/invitation", (HttpContext context) =>
     {
         invitation = current.Url,
         windowsInvitation = appOnlyTls && !nearby.IsVisible ? null : current.DesktopUrl,
-        appOnlyTls, current.ExpiresAt, current.Generation, inbox, receipts = store.RecentReceipts()
+        appOnlyTls, current.ExpiresAt, current.Generation, inbox, receipts = store.RecentReceipts(), store.HistorySaveFailed
     });
 });
 app.MapPost("/owner/invitation/renew", (HttpContext context) =>

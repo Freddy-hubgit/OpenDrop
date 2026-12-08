@@ -41,6 +41,7 @@ async function refresh() {
         : 'Im gleichen WLAN scannen. Einladung gültig bis ' + expiry + '.';
 
     document.querySelector('#folder').textContent = data.inbox;
+    document.querySelector('#history-save-warning').hidden = !data.historySaveFailed;
     const snapshot = JSON.stringify(data.receipts);
     if (snapshot !== lastReceipts) {
       document.querySelector('#empty').hidden = data.receipts.length > 0;
