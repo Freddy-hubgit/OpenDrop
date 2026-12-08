@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import ctypes
 import ipaddress
 import logging
@@ -8,8 +9,9 @@ import tempfile
 import threading
 from pathlib import Path
 
-from nearshare.core.connection import Events, InboundConnection, random_endpoint_id
-from nearshare.core.mdns import Advertiser
+from nearshare.core.connection import Events, InboundConnection, build_endpoint_info, random_endpoint_id
+from nearshare.core.mdns import SERVICE_TYPE, encode_instance_name
+from windows_mdns import WindowsAdvertisement
 
 log = logging.getLogger("OpenDrop.QuickShare")
 MAX_FILE_SIZE = 100 * 1024 * 1024
@@ -74,7 +76,7 @@ class Receiver:
             self.active = None
 
 
-async def run(address, inbox, name):
+async def run(address, index, inbox, name):
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -87,15 +89,17 @@ async def run(address, inbox, name):
     receiver = Receiver(name, inbox)
     server = await asyncio.start_server(receiver.receive, address, 0)
     port = server.sockets[0].getsockname()[1]
-    advertisement = Advertiser(name, random_endpoint_id(), port, address)
+    service_name = f"{encode_instance_name(random_endpoint_id())}.{SERVICE_TYPE}"
+    endpoint_info = base64.urlsafe_b64encode(build_endpoint_info(name)).decode("ascii").rstrip("=")
+    advertisement = WindowsAdvertisement(address, index, service_name, port, endpoint_info)
     try:
         async with server:
-            await advertisement.start()
+            await asyncio.to_thread(advertisement.start)
             print("READY", flush=True)
             await stop.wait()
     finally:
         try:
-            await advertisement.stop()
+            await asyncio.to_thread(advertisement.stop)
         finally:
             if receiver.active is not None:
                 receiver.active.cancel()
@@ -105,4 +109,4 @@ async def run(address, inbox, name):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     address = str(ipaddress.IPv4Address(sys.argv[1]))
-    asyncio.run(run(address, Path(sys.argv[2]).resolve(), sys.argv[3]))
+    asyncio.run(run(address, int(sys.argv[2]), Path(sys.argv[3]).resolve(), sys.argv[4]))
