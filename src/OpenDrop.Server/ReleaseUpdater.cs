@@ -8,6 +8,7 @@ using System.Text.Json;
 internal static class ReleaseUpdater
 {
     private const string Repository = "https://api.github.com/repos/Freddy-hubgit/OpenDrop";
+    private const string Releases = "https://github.com/Freddy-hubgit/OpenDrop/releases";
     private const long MaximumSize = 300L * 1024 * 1024;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
 
@@ -23,11 +24,24 @@ internal static class ReleaseUpdater
         string? temp = null;
         try
         {
-            using var releaseRequest = Request(Repository + "/releases/latest", "application/vnd.github+json", credential);
-            using var release = await Client.SendAsync(releaseRequest, token);
+            var usePublicManifest = string.IsNullOrWhiteSpace(credential);
+            using var manifest = usePublicManifest
+                ? await GetPublicAsync(Releases + "/latest/download/OpenDrop-update.json", token)
+                : null;
+            usePublicManifest = manifest?.IsSuccessStatusCode == true;
+            using var releaseRequest = usePublicManifest
+                ? null : Request(Repository + "/releases/latest", "application/vnd.github+json", credential);
+            using var apiRelease = releaseRequest is null ? null : await Client.SendAsync(releaseRequest, token);
+            var release = usePublicManifest ? manifest! : apiRelease!;
             if (release.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized)
-                return new("Kein Release erreichbar. Das private Repository benötigt GitHub-Lesezugriff und einen veröffentlichten Release.");
+                return new("Kein Release erreichbar. Prüfe, ob das Repository und der veröffentlichte Release zugänglich sind.");
+            if ((release.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests) &&
+                release.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) &&
+                remaining.Contains("0"))
+                return new("GitHubs API-Limit ist erreicht. Versuche es später erneut oder lade das Update von der GitHub-Seite.");
             release.EnsureSuccessStatusCode();
+            if (usePublicManifest && release.Content.Headers.ContentLength is > 65536)
+                return new("Die öffentliche Update-Datei ist zu groß.");
             using var metadata = JsonDocument.Parse(await release.Content.ReadAsStreamAsync(token));
             var tag = metadata.RootElement.GetProperty("tag_name").GetString();
             if (tag is null || !Version.TryParse(tag.TrimStart('v'), out var remote))
@@ -57,14 +71,18 @@ internal static class ReleaseUpdater
                         return new($"Update {remote} bereit: {destination}", new(destination, normalized, digest));
                 }
 
-                var id = asset.GetProperty("id").GetInt64();
-                using var downloadRequest = Request($"{Repository}/releases/assets/{id}", "application/octet-stream", credential);
-                using var initial = await Client.SendAsync(downloadRequest, HttpCompletionOption.ResponseHeadersRead, token);
-                var location = initial.Headers.Location;
-                using var redirected = initial.StatusCode == HttpStatusCode.Found && location is { IsAbsoluteUri: true }
-                    && location.Scheme == "https" && location.Host == "release-assets.githubusercontent.com"
-                    ? await Client.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, token) : null;
-                var download = redirected ?? initial;
+                using var downloadRequest = usePublicManifest ? null : Request(
+                    $"{Repository}/releases/assets/{asset.GetProperty("id").GetInt64()}",
+                    "application/octet-stream", credential);
+                using var initial = downloadRequest is null ? null :
+                    await Client.SendAsync(downloadRequest, HttpCompletionOption.ResponseHeadersRead, token);
+                var location = initial?.Headers.Location;
+                using var redirected = initial?.StatusCode == HttpStatusCode.Found &&
+                    location is { IsAbsoluteUri: true } && IsPublicReleaseHost(location) && location.Host != "github.com"
+                    ? await GetPublicAsync(location.AbsoluteUri, token) : null;
+                using var publicDownload = usePublicManifest
+                    ? await GetPublicAsync($"{Releases}/download/v{normalized.ToString(3)}/{name}", token) : null;
+                var download = publicDownload ?? redirected ?? initial!;
                 download.EnsureSuccessStatusCode();
 
                 temp = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
@@ -99,6 +117,27 @@ internal static class ReleaseUpdater
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static bool IsPublicReleaseHost(Uri uri) =>
+        uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
+        uri.Host is "github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com";
+
+    private static async Task<HttpResponseMessage> GetPublicAsync(string url, CancellationToken token)
+    {
+        var current = new Uri(url);
+        for (var hop = 0; hop < 5; hop++)
+        {
+            if (!IsPublicReleaseHost(current)) throw new HttpRequestException("Unexpected release host.");
+            using var request = Request(current.AbsoluteUri, "*/*", null);
+            var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
+            var location = response.Headers.Location;
+            response.Dispose();
+            if (location is null) throw new HttpRequestException("Release redirect has no target.");
+            current = new Uri(current, location);
+        }
+        throw new HttpRequestException("Too many release redirects.");
     }
 
     private static HttpRequestMessage Request(string url, string accept, string? credential)

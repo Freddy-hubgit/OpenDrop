@@ -49,8 +49,21 @@ jobs:
             if ($assembly.Version -ne [version]($version + '.0')) { throw "Unexpected assembly version for $rid" }
             Compress-Archive -Path "dist/$rid/*" -DestinationPath "OpenDrop-Windows-$rid.zip"
           }
+      - name: Create public update manifest
+        shell: pwsh
+        run: |
+          $assets = foreach ($arch in @('x64', 'arm64')) {
+            $file = Get-Item "OpenDrop-Windows-win-$arch.zip"
+            @{
+              name = $file.Name
+              size = $file.Length
+              digest = 'sha256:' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          }
+          @{ tag_name = $env:GITHUB_REF_NAME; assets = @($assets) } |
+            ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 OpenDrop-update.json
       - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME --verify-tag --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip
+        run: gh release create $env:GITHUB_REF_NAME --verify-tag --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-update.json

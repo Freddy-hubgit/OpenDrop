@@ -25,7 +25,6 @@ jobs:
       - name: Test update from the latest published release
         shell: pwsh
         env:
-          OPENDROP_GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = gh api repos/${{ github.repository }}/releases/latest --jq .tag_name
