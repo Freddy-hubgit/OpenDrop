@@ -53,6 +53,12 @@
         <div class="card">
           <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
           <p id="quick-share-status" hidden></p>
+          <div id="quick-share-send" hidden>
+            <h2>Mit Quick Share senden</h2>
+            <p id="quick-share-hint">Öffne am Zielgerät Quick Share → Empfangen.</p>
+            <ul id="quick-share-peers"></ul>
+            <p id="quick-share-send-state" role="status"></p>
+          </div>
           <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
         </div>
         <div class="card folder-card">
@@ -81,10 +87,8 @@
       </section>
       <section id="history-view" aria-labelledby="history-heading" hidden>
         <h1 id="history-heading" tabindex="-1">Letzte Übertragungen</h1>
-        <div class="card">
-          <p id="empty">Bisher wurden keine Dateien empfangen.</p>
-          <ul id="receipts"></ul>
-        </div>
+        <p id="empty" class="card">Bisher wurden keine Dateien empfangen.</p>
+        <ul id="receipts"></ul>
       </section>
       <section id="diagnostics-view" aria-labelledby="diagnostics-heading" hidden>
         <h1 id="diagnostics-heading" tabindex="-1">AirDrop-Diagnose</h1>

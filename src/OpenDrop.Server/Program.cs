@@ -130,7 +130,7 @@ builder.Services.AddHostedService<QuickVisibility>(_ => quickVisibility);
 #endif
 #if OPENDROP_DESKTOP
 builder.Services.AddSingleton(sp => new QuickShareReceiver(
-    nearby, inbox, sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
+    nearby, inbox, store, sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
 builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
 #endif
 await using var app = builder.Build();
@@ -193,7 +193,7 @@ app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     : Results.NotFound());
 #if OPENDROP_DESKTOP
 app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
-    ? Results.Ok(new { status = context.RequestServices.GetRequiredService<QuickShareReceiver>().Status })
+    ? Results.Ok(context.RequestServices.GetRequiredService<QuickShareReceiver>().Snapshot())
     : Results.NotFound());
 app.MapGet("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver) =>
     IsOwner(context) ? Results.Ok(new { request = receiver.GetRequest() }) : Results.NotFound());
@@ -289,7 +289,8 @@ app.MapPost("/api/upload", async (HttpContext context) =>
 {
     var request = context.Request;
     var authorization = request.Headers.Authorization.ToString();
-    var approved = request.IsHttps && connections.AllowsUpload(context.Connection.RemoteIpAddress, authorization);
+    var sender = request.IsHttps ? connections.GetUploadSender(context.Connection.RemoteIpAddress, authorization) : null;
+    var approved = sender is not null;
     if (appOnlyTls && request.IsHttps && !nearby.IsVisible && !approved)
         return Results.Problem("In diesem Modus ist eine bestätigte Freundesanfrage nötig.", statusCode: 401);
     var current = Volatile.Read(ref activeInvitation);
@@ -318,7 +319,7 @@ app.MapPost("/api/upload", async (HttpContext context) =>
     deadline.CancelAfter(TimeSpan.FromMinutes(5));
     try
     {
-        var receipt = await store.SaveAsync(names[0]!, request.Body, maxUploadBytes, deadline.Token);
+        var receipt = await store.SaveAsync(names[0]!, request.Body, maxUploadBytes, deadline.Token, sender);
         app.Logger.LogInformation("Empfangen {Id}, {Bytes} Byte", receipt.Id, receipt.Bytes);
         return Results.Json(receipt, statusCode: 201);
     }
@@ -378,7 +379,8 @@ try
     if (port == 5180) DesktopWindow.RememberQuickLaunch();
     if (quickBackground) quickVisibility.Apply(quickCommand);
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
-        transferUrl: transferUrl, startHidden: quickBackground, registerWindow: show =>
+        transferUrl: transferUrl, startHidden: quickBackground, inbox: store,
+        quickShare: app.Services.GetRequiredService<QuickShareReceiver>(), registerWindow: show =>
         {
             quickVisibility.RegisterWindow(show);
             app.Services.GetRequiredService<QuickShareReceiver>().RegisterWindow(show);

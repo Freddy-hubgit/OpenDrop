@@ -11,8 +11,8 @@ import threading
 import uuid
 from pathlib import Path
 
-from nearshare.core.connection import Events, InboundConnection, build_endpoint_info, random_endpoint_id
-from nearshare.core.mdns import SERVICE_TYPE, encode_instance_name
+from nearshare.core.connection import Events, InboundConnection, OutboundConnection, build_endpoint_info, random_endpoint_id
+from nearshare.core.mdns import Browser, SERVICE_TYPE, encode_instance_name
 from wifi_mdns import WifiAdvertisement
 
 log = logging.getLogger("OpenDrop.QuickShare")
@@ -25,6 +25,7 @@ class Receiver:
         self.inbox = inbox
         self.active = None
         self.prompt = None
+        self.outgoing = None
 
     async def accept(self, request):
         if len(request.files) != 1 or request.total_size > MAX_FILE_SIZE:
@@ -44,12 +45,40 @@ class Receiver:
             self.prompt = None
             print("CLOSED " + request_id, flush=True)
 
-    def respond(self, line):
+    def respond(self, line, browser):
+        if line.startswith("SEND "):
+            self.start_send(json.loads(line[5:]), browser)
+            return
         request_id, separator, answer = line.partition(" ")
         if separator and self.prompt is not None:
             current_id, decision = self.prompt
             if request_id == current_id and answer in ("accept", "decline") and not decision.done():
                 decision.set_result(answer == "accept")
+
+    def start_send(self, request, browser):
+        if self.outgoing is not None and not self.outgoing.done():
+            return
+        peer = next((p for p in browser.peers.values() if p.instance == request["id"]), None)
+        path = Path(request["path"])
+        self.outgoing = asyncio.create_task(self.send(peer, path))
+
+    async def send(self, peer, path):
+        def report(state, pin=None):
+            print("SEND_STATE " + json.dumps({"state": state, "pin": pin}), flush=True)
+
+        try:
+            if peer is None or not peer.port or not path.is_file() or path.stat().st_size > MAX_FILE_SIZE:
+                report("unavailable")
+                return
+            events = Events(on_pin=lambda _, pin: report("pin", pin))
+            report("connecting")
+            connection = OutboundConnection(peer.host, peer.port, events, self.device_name, [path],
+                                            peer_name=peer.device_name)
+            await asyncio.wait_for(connection.run(), 360)
+            report("sent")
+        except Exception as error:
+            log.info("Outgoing transfer failed: %s", error)
+            report("failed")
 
     def complete(self, sender, paths):
         for path in paths:
@@ -57,7 +86,8 @@ class Receiver:
                 name = path.name if index == 0 else f"{path.stem} ({index}){path.suffix}"
                 try:
                     os.rename(path, self.inbox / name)
-                    log.info("File saved (%d bytes)", (self.inbox / name).stat().st_size)
+                    size = (self.inbox / name).stat().st_size
+                    print("RECEIVED " + json.dumps({"name": name, "bytes": size, "sender": sender}), flush=True)
                     break
                 except FileExistsError:
                     continue
@@ -89,20 +119,31 @@ async def run(address, inbox, name):
     inbox.mkdir(parents=True, exist_ok=True)
     receiver = Receiver(name, inbox)
 
+    def report_peers(peers):
+        print("PEERS " + json.dumps([
+            {"id": peer.instance, "name": peer.device_name}
+            for peer in list(peers.values())[:32] if peer.port
+        ]), flush=True)
+
+    endpoint_id = random_endpoint_id()
+    browser = Browser(report_peers, address=address)
+    browser.ignore_instance(endpoint_id)
+
     def watch_parent():
         for line in sys.stdin:
-            loop.call_soon_threadsafe(receiver.respond, line.strip())
+            loop.call_soon_threadsafe(receiver.respond, line.strip(), browser)
         loop.call_soon_threadsafe(stop.set)
 
     threading.Thread(target=watch_parent, daemon=True).start()
     server = await asyncio.start_server(receiver.receive, address, 0)
     port = server.sockets[0].getsockname()[1]
-    service_name = f"{encode_instance_name(random_endpoint_id())}.{SERVICE_TYPE}"
+    service_name = f"{encode_instance_name(endpoint_id)}.{SERVICE_TYPE}"
     endpoint_info = base64.urlsafe_b64encode(build_endpoint_info(name)).decode("ascii").rstrip("=")
     advertisement = WifiAdvertisement(address, SERVICE_TYPE, service_name, port, endpoint_info)
     try:
         async with server:
             await advertisement.start()
+            await browser.start()
             print("READY", flush=True)
             stop_task = asyncio.create_task(stop.wait())
             try:
@@ -114,8 +155,12 @@ async def run(address, inbox, name):
                 await asyncio.gather(stop_task, return_exceptions=True)
     finally:
         try:
+            await browser.stop()
             await advertisement.stop()
         finally:
+            if receiver.outgoing is not None:
+                receiver.outgoing.cancel()
+                await asyncio.gather(receiver.outgoing, return_exceptions=True)
             if receiver.active is not None:
                 receiver.active.cancel()
                 await asyncio.gather(receiver.active, return_exceptions=True)

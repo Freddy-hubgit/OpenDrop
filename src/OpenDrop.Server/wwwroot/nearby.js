@@ -109,15 +109,43 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
   }));
 }
 
-async function fetchPeers(options) {
+let quickPeerSnapshot = '';
+
+function renderQuickShare({ status, peers, sending }) {
   const quickShare = document.querySelector('#quick-share-status');
+  quickShare.textContent = 'Quick Share · ' + status;
+  quickShare.hidden = false;
+  const panel = document.querySelector('#quick-share-send');
+  panel.hidden = !window.chrome?.webview;
+  if (panel.hidden) return;
+  const busy = sending?.state === 'connecting' || sending?.state === 'pin';
+  const snapshot = JSON.stringify([peers, busy]);
+  if (snapshot !== quickPeerSnapshot) {
+    document.querySelector('#quick-share-peers').replaceChildren(...peers.map(peer => {
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Datei an ' + peer.name + ' senden';
+      button.disabled = busy;
+      button.onclick = () => window.chrome.webview.postMessage('quick-share-send:' + peer.id);
+      row.append(button);
+      return row;
+    }));
+    quickPeerSnapshot = snapshot;
+  }
+  document.querySelector('#quick-share-send-state').textContent = ({
+    connecting: 'Verbindung wird aufgebaut …',
+    pin: 'PIN ' + sending?.pin + ' · Vergleiche ihn mit dem Zielgerät und bestätige dort.',
+    sent: 'Datei gesendet.',
+    failed: 'Übertragung fehlgeschlagen oder am Zielgerät abgelehnt.',
+    unavailable: 'Gerät oder Datei nicht verfügbar. Maximal 100 MiB pro Datei.'
+  })[sending?.state] ?? '';
+}
+
+async function fetchPeers(options) {
   try {
     const quickResponse = await fetch('/owner/quick-share', options);
-    if (quickResponse.ok) {
-      const { status } = await quickResponse.json();
-      quickShare.textContent = 'Quick Share · ' + status;
-      quickShare.hidden = false;
-    }
+    if (quickResponse.ok) renderQuickShare(await quickResponse.json());
   } catch {
     // The local transfer controls remain usable if this status is unavailable.
   }

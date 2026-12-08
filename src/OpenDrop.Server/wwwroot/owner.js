@@ -46,8 +46,20 @@ async function refresh() {
       document.querySelector('#empty').hidden = data.receipts.length > 0;
       receipts.replaceChildren(...data.receipts.slice().reverse().map(receipt => {
         const item = document.createElement('li');
-        item.textContent = receipt.name + ' · ' + receipt.bytes.toLocaleString() + ' Byte · ' +
-          new Date(receipt.receivedAt).toLocaleTimeString() + ' · gespeichert als ' + receipt.storedName;
+        item.className = 'card transfer-card';
+        const title = document.createElement('h2');
+        title.textContent = receipt.name;
+        const details = document.createElement('p');
+        details.textContent = new Date(receipt.receivedAt).toLocaleString('de-DE') + ' · ' +
+          (receipt.sender || 'Absender unbekannt') + ' · ' + receipt.bytes.toLocaleString('de-DE') + ' Byte';
+        item.append(title, details);
+        if (window.chrome?.webview) {
+          const explorer = document.createElement('button');
+          explorer.type = 'button';
+          explorer.textContent = 'Im Explorer anzeigen';
+          explorer.onclick = () => window.chrome.webview.postMessage('receipt:' + receipt.id);
+          item.append(explorer);
+        }
         return item;
       }));
       lastReceipts = snapshot;

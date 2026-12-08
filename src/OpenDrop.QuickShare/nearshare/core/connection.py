@@ -751,14 +751,17 @@ class OutboundConnection(_ConnectionBase):
         intro = wf.Frame()
         intro.version = wf.Frame.V1
         intro.v1.type = wf.V1Frame.INTRODUCTION
-        payload_ids: list[tuple[Path, int]] = []
+        payload_ids: list[tuple[Path, int, int]] = []
         for path in self.files:
             payload_id = random.randint(1, 2**62)  # positive: Android rejects negative ids
-            payload_ids.append((path, payload_id))
+            size = path.stat().st_size
+            if size > 100 * 1024 * 1024:
+                raise HandshakeError("File exceeds 100 MiB")
+            payload_ids.append((path, payload_id, size))
             fm = intro.v1.introduction.file_metadata.add()
             fm.name = path.name
             fm.payload_id = payload_id
-            fm.size = path.stat().st_size
+            fm.size = size
             mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             fm.mime_type = mime
             fm.type = self._file_type(mime)
@@ -772,10 +775,10 @@ class OutboundConnection(_ConnectionBase):
                 wf.ConnectionResponseFrame.ACCEPT):
             raise HandshakeError("receiver declined the transfer")
 
-        total = sum(p.stat().st_size for p, _ in payload_ids)
+        total = sum(size for _, _, size in payload_ids)
         done = 0
-        for path, payload_id in payload_ids:
-            done = await self._send_file(path, payload_id, done, total)
+        for path, payload_id, size in payload_ids:
+            done = await self._send_file(path, payload_id, size, done, total)
         await self._await_receiver_wrapup()
 
     async def _await_receiver_wrapup(self) -> None:
@@ -808,15 +811,14 @@ class OutboundConnection(_ConnectionBase):
             return wf.FileMetadata.ANDROID_APP
         return wf.FileMetadata.UNKNOWN
 
-    async def _send_file(self, path: Path, payload_id: int,
+    async def _send_file(self, path: Path, payload_id: int, size: int,
                          done: int, total: int) -> int:
-        size = path.stat().st_size
         offset = 0
         with open(path, "rb") as fh:
-            while True:
-                chunk = fh.read(CHUNK_SIZE)
+            while offset < size:
+                chunk = fh.read(min(CHUNK_SIZE, size - offset))
                 if not chunk:
-                    break
+                    raise HandshakeError("File changed during transfer")
                 frame = self._file_chunk_frame(payload_id, size, offset,
                                                chunk, path.name, last=False)
                 await self._send_encrypted(frame)

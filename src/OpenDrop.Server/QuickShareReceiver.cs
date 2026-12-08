@@ -3,7 +3,7 @@ using System.Net;
 using System.Text.Json;
 
 internal sealed class QuickShareReceiver(
-    NearbyDevices nearby, string inbox, ILogger<QuickShareReceiver> logger)
+    NearbyDevices nearby, string inbox, Inbox store, ILogger<QuickShareReceiver> logger)
     : BackgroundService
 {
     private volatile string status = "Aus";
@@ -14,6 +14,44 @@ internal sealed class QuickShareReceiver(
     private Process? currentProcess;
     private PendingRequest? pending;
     private Func<bool>? showWindow;
+
+    private Peer[] peers = [];
+    private SendState sending = new("idle", null);
+    public object Snapshot()
+    {
+        lock (requestLock) return new { status = Status, peers, sending };
+    }
+
+    public bool CanSend(string id)
+    {
+        lock (requestLock)
+            return nearby.IsVisible && currentProcess is not null &&
+                sending.State is not ("connecting" or "pin") && peers.Any(peer => peer.Id == id);
+    }
+
+    public bool Send(string id, string path)
+    {
+        lock (requestLock)
+        {
+            if (!CanSend(id)) return false;
+            try
+            {
+                currentProcess!.StandardInput.WriteLine("SEND " + JsonSerializer.Serialize(new { id, path }, Protocol));
+                currentProcess.StandardInput.Flush();
+                sending = new("connecting", null);
+                return true;
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException)
+            {
+                sending = new("failed", null);
+                return false;
+            }
+        }
+    }
+
+    private sealed record Peer(string Id, string Name);
+    private sealed record SendState(string State, string? Pin);
+    private sealed record ReceivedFile(string Name, long Bytes, string? Sender);
 
     public void RegisterWindow(Func<bool> show)
     {
@@ -59,6 +97,21 @@ internal sealed class QuickShareReceiver(
         {
             if (currentProcess != process) return;
             if (line == "READY") status = "Im WLAN angekündigt";
+            else if (line.Length < 15000 && (line.StartsWith("PEERS ", StringComparison.Ordinal) ||
+                line.StartsWith("SEND_STATE ", StringComparison.Ordinal) ||
+                line.StartsWith("RECEIVED ", StringComparison.Ordinal)))
+            {
+                try
+                {
+                    if (line.StartsWith("PEERS ", StringComparison.Ordinal))
+                        peers = JsonSerializer.Deserialize<Peer[]>(line[6..], Protocol) ?? [];
+                    else if (line.StartsWith("SEND_STATE ", StringComparison.Ordinal))
+                        sending = JsonSerializer.Deserialize<SendState>(line[11..], Protocol) ?? new("failed", null);
+                    else if (JsonSerializer.Deserialize<ReceivedFile>(line[9..], Protocol) is { } file)
+                        store.RecordQuickShare(file.Name, file.Bytes, file.Sender);
+                }
+                catch (JsonException error) { logger.LogDebug(error, "Invalid Quick Share event"); }
+            }
             else if (line.StartsWith("CLOSED ", StringComparison.Ordinal) && pending?.Id == line[7..])
                 pending = null;
             else if (line.StartsWith("REQUEST ", StringComparison.Ordinal) && line.Length < 4096)
@@ -86,6 +139,8 @@ internal sealed class QuickShareReceiver(
             if (currentProcess != process) return;
             currentProcess = null;
             pending = null;
+            peers = [];
+            sending = new("idle", null);
         }
     }
 

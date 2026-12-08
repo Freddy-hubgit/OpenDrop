@@ -14,7 +14,7 @@ internal sealed class ConnectionRequests(string? pin, string transferOrigin, Fri
     private readonly object gate = new();
     private readonly Dictionary<string, Offer> inbox = new();
     private readonly Dictionary<IPAddress, Rejections> rejections = new();
-    private readonly Dictionary<string, (IPAddress Address, DateTimeOffset Expiry)> grants = new();
+    private readonly Dictionary<string, (IPAddress Address, DateTimeOffset Expiry, string Name)> grants = new();
     private sealed record Rejections(int Count, DateTimeOffset Until);
     private sealed record Offer(IPAddress Address, string Name, string Secret, string Code,
         DateTimeOffset Expiry, bool AddFriend, string State = "pending", string? Grant = null, bool FriendAdded = false);
@@ -61,7 +61,7 @@ internal sealed class ConnectionRequests(string? pin, string transferOrigin, Fri
                 var addFriend = choice.AddFriend && offer.AddFriend;
                 if (addFriend && !friends.Add(offer.Name, offer.Secret)) return new("friend-save-failed");
                 var grant = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-                grants.Add(grant, (offer.Address, DateTimeOffset.UtcNow.AddMinutes(5)));
+                grants.Add(grant, (offer.Address, DateTimeOffset.UtcNow.AddMinutes(5), offer.Name));
                 inbox[choice.Id] = offer with { State = "accepted", Grant = grant, FriendAdded = addFriend };
                 rejections.Remove(offer.Address);
                 return new("accepted", FriendAdded: addFriend);
@@ -88,13 +88,13 @@ internal sealed class ConnectionRequests(string? pin, string transferOrigin, Fri
         }
     }
 
-    public bool AllowsUpload(IPAddress? address, string authorization)
+    public string? GetUploadSender(IPAddress? address, string authorization)
     {
-        if (address is null || !authorization.StartsWith("Bearer ", StringComparison.Ordinal)) return false;
+        if (address is null || !authorization.StartsWith("Bearer ", StringComparison.Ordinal)) return null;
         lock (gate)
         {
             ClearExpired();
-            return grants.TryGetValue(authorization[7..], out var grant) && grant.Address.Equals(address);
+            return grants.TryGetValue(authorization[7..], out var grant) && grant.Address.Equals(address) ? grant.Name : null;
         }
     }
 

@@ -6,7 +6,7 @@ internal sealed class DesktopWindow : Form
     private readonly CancellationTokenSource closed = new();
     private string? restartExecutable;
 
-    public DesktopWindow(string url, string? startupError, string? transferUrl)
+    public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare)
     {
         Text = "OpenDrop Windows";
         var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -187,6 +187,23 @@ internal sealed class DesktopWindow : Form
                     string value;
                     try { value = e.TryGetWebMessageAsString(); }
                     catch (ArgumentException) { return; }
+                    if (value.StartsWith("receipt:", StringComparison.Ordinal))
+                    {
+                        var path = inbox?.GetReceiptPath(value[8..]);
+                        if (path is not null && File.Exists(path))
+                            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+                        else status.Text = "Die empfangene Datei wurde verschoben oder gelöscht.";
+                        return;
+                    }
+                    if (value.StartsWith("quick-share-send:", StringComparison.Ordinal))
+                    {
+                        var id = value[17..];
+                        if (quickShare?.CanSend(id) != true) return;
+                        using var picker = new OpenFileDialog { Title = "Datei für Quick Share auswählen" };
+                        if (picker.ShowDialog(this) == DialogResult.OK && !quickShare.Send(id, picker.FileName))
+                            status.Text = "Das Quick-Share-Gerät ist nicht mehr erreichbar.";
+                        return;
+                    }
                     if (!Uri.TryCreate(value, UriKind.Absolute, out var invitation) ||
                         invitation.Scheme != Uri.UriSchemeHttps || invitation.UserInfo.Length != 0 ||
                         invitation.AbsolutePath != "/" || invitation.Query.Length != 0 ||
@@ -268,7 +285,7 @@ internal sealed class DesktopWindow : Form
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     public static Task<string?> ShowAsync(string url, string? startupError = null,
-        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null)
+        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -278,7 +295,7 @@ internal sealed class DesktopWindow : Form
                 _ = SetCurrentProcessExplicitAppUserModelID("OpenDrop.Windows");
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
-                using var window = new DesktopWindow(url, startupError, transferUrl);
+                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare);
                 if (registerWindow is not null)
                 {
                     _ = window.Handle;

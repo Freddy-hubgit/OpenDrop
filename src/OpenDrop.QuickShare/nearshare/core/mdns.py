@@ -153,7 +153,8 @@ class Browser:
     """Discover Quick Share receivers currently visible on the LAN."""
 
     def __init__(self, on_change: Callable[[dict[str, Peer]], None],
-                 include_self: bool = False) -> None:
+                 include_self: bool = False, address: str | None = None) -> None:
+        self.address = address
         self.peers: dict[str, Peer] = {}
         self.on_change = on_change
         self.include_self = include_self
@@ -168,7 +169,8 @@ class Browser:
     async def start(self) -> None:
         if self._aiozc is not None:
             return
-        self._aiozc = AsyncZeroconf(ip_version=IPVersion.V4Only)
+        self._aiozc = AsyncZeroconf(ip_version=IPVersion.V4Only, **(
+            {'interfaces': [self.address]} if self.address else {}))
         loop = asyncio.get_running_loop()
         outer = self
 
@@ -226,17 +228,8 @@ class Browser:
             except (ValueError, IndexError):
                 pass
         if device_name == "Unknown device":
-            # Phones in contact-based visibility advertise without a name
-            # until a connection is made. Prefer a name learned from an
-            # earlier transfer with this IP; else show something
-            # identifying.
-            from . import names as name_cache
-            cached = name_cache.lookup(addresses[0])
-            if cached:
-                device_name = cached
-            else:
-                label = _DEVICE_TYPE_LABEL.get(device_type, "Device")
-                device_name = f"{label} ({endpoint_id})"
+            label = _DEVICE_TYPE_LABEL.get(device_type, "Device")
+            device_name = f"{label} ({endpoint_id})"
         self.peers[name] = Peer(instance=instance, endpoint_id=endpoint_id,
                                 device_name=device_name,
                                 device_type=device_type,

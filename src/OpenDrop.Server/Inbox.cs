@@ -6,13 +6,35 @@ internal sealed class Inbox(string folder)
 
     public Receipt[] RecentReceipts() => receipts.ToArray();
 
+    public void RecordQuickShare(string name, long bytes, string? sender)
+    {
+        if (!IsValidName(name) || !File.Exists(Path.Combine(folder, name))) return;
+        AddReceipt(new(Guid.NewGuid().ToString("N"), name, name, bytes, DateTimeOffset.UtcNow, sender));
+    }
+
+    public string? GetReceiptPath(string id)
+    {
+        var receipt = receipts.FirstOrDefault(item => item.Id == id);
+        return receipt is not null && IsValidNameForStorage(receipt.StoredName)
+            ? Path.Combine(folder, receipt.StoredName) : null;
+    }
+
+    private static bool IsValidNameForStorage(string name) =>
+        Path.GetFileName(name) == name && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+
+    private void AddReceipt(Receipt receipt)
+    {
+        receipts.Enqueue(receipt);
+        if (receipts.Count > 20) receipts.TryDequeue(out _);
+    }
+
     // The original name is metadata only. Disk names always begin with a server-generated ID.
     public static bool IsValidName(string? name) =>
         name is { Length: > 0 and <= 120 } && !string.IsNullOrWhiteSpace(name) &&
         name is not "." and not ".." && !name.EndsWith('.') && !name.EndsWith(' ') &&
         !name.Any(character => char.IsControl(character) || "<>:\"/\\|?*".Contains(character));
 
-    public async Task<Receipt> SaveAsync(string name, Stream input, long limit, CancellationToken cancellation)
+    public async Task<Receipt> SaveAsync(string name, Stream input, long limit, CancellationToken cancellation, string? sender = null)
     {
         Directory.CreateDirectory(folder);
         var id = Guid.NewGuid().ToString("N");
@@ -40,10 +62,8 @@ internal sealed class Inbox(string folder)
 
             cancellation.ThrowIfCancellationRequested();
             File.Move(temporaryPath, finalPath);
-            var receipt = new Receipt(id, name, storedName, total, DateTimeOffset.UtcNow);
-            receipts.Enqueue(receipt);
-            if (receipts.Count > 20)
-                receipts.TryDequeue(out _);
+            var receipt = new Receipt(id, name, storedName, total, DateTimeOffset.UtcNow, sender);
+            AddReceipt(receipt);
             return receipt;
         }
         finally
@@ -53,5 +73,5 @@ internal sealed class Inbox(string folder)
     }
 }
 
-internal sealed record Receipt(string Id, string Name, string StoredName, long Bytes, DateTimeOffset ReceivedAt);
+internal sealed record Receipt(string Id, string Name, string StoredName, long Bytes, DateTimeOffset ReceivedAt, string? Sender = null);
 internal sealed class UploadTooLargeException : Exception { }

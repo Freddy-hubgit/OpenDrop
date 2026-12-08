@@ -51,8 +51,8 @@ body.dashboard {
 #nearby-devices button, #saved-friends button { margin: .6rem .4rem 0 0; }
 #saved-friends li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 #saved-friends button { margin: 0; }
-#receipts li, #airdrop-adapters li { padding: .6rem 0; }
-#receipts li + li, #airdrop-adapters li + li { border-top: 1px solid var(--border); }
+#airdrop-adapters li { padding: .6rem 0; }
+#airdrop-adapters li + li { border-top: 1px solid var(--border); }
 #peer-invite { width: 100%; padding: .55rem; background: var(--background); border: 1px solid var(--border); border-radius: .4rem; }
 #quick-mode { display: block; margin-top: .5rem; padding: .5rem; font: inherit; }
 .workspace .request-status { margin-top: 1rem; }
@@ -67,3 +67,8 @@ body.dashboard {
   .navigation { display: flex; flex-wrap: wrap; }
   .workspace .navigation button { width: auto; padding: .5rem .7rem; }
 }
+
+#receipts { display: grid; gap: .75rem; }
+.transfer-card p { color: var(--muted); overflow-wrap: anywhere; }
+.transfer-card h2 { overflow-wrap: anywhere; }
+#quick-share-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
