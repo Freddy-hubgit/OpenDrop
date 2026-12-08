@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $env:PYTHONPATH = (Resolve-Path -LiteralPath $Dependencies).Path
 $out = (New-Item -ItemType Directory -Force $OutputDirectory).FullName
 $stage = (New-Item -ItemType Directory -Force (Join-Path $out 'source')).FullName
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'receiver.py'),(Join-Path $PSScriptRoot 'windows_mdns.py'),(Join-Path $PSScriptRoot 'LICENSE-NearShare'),(Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'receiver.py'),(Join-Path $PSScriptRoot 'wifi_mdns.py'),(Join-Path $PSScriptRoot 'LICENSE-NearShare'),(Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'nearshare') -Destination $stage -Recurse -Force
 $protos = Join-Path $PSScriptRoot 'protos'
 $generated = Join-Path $stage 'nearshare/proto'

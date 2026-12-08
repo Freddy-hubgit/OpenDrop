@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.NetworkInformation;
-using System.Globalization;
 
 internal sealed class QuickShareReceiver(
     NearbyDevices nearby, string inbox, ILogger<QuickShareReceiver> logger)
@@ -55,7 +53,7 @@ internal sealed class QuickShareReceiver(
                         status = "Quick Share startet …";
                         try { receiver = Start(helper, wirelessAddress); }
                         catch (Exception error) when (error is System.ComponentModel.Win32Exception
-                            or InvalidOperationException or NetworkInformationException)
+                            or InvalidOperationException)
                         {
                             logger.LogWarning(error, "Quick Share could not start");
                             status = "Quick Share konnte nicht gestartet werden.";
@@ -83,13 +81,7 @@ internal sealed class QuickShareReceiver(
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        var network = NetworkInterface.GetAllNetworkInterfaces()
-            .FirstOrDefault(candidate => candidate.GetIPProperties().UnicastAddresses
-                .Any(address => address.Address.Equals(wirelessAddress)));
-        var interfaceIndex = network?.GetIPProperties().GetIPv4Properties()?.Index;
-        if (interfaceIndex is null or 0) throw new InvalidOperationException("WLAN interface unavailable.");
         info.ArgumentList.Add(wirelessAddress.ToString());
-        info.ArgumentList.Add(interfaceIndex.Value.ToString(CultureInfo.InvariantCulture));
         info.ArgumentList.Add(inbox);
         info.ArgumentList.Add("OpenDrop " + Environment.MachineName);
         var process = Process.Start(info) ?? throw new InvalidOperationException("Quick Share did not start.");

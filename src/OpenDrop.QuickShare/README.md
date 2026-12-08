@@ -7,7 +7,7 @@ den binären und exklusiven Dateizugriff und die gewählte WLAN-Schnittstelle.
 
 Das Testbuild empfängt einzelne Dateien bis 100 MiB über das lokale Netzwerk.
 OpenDrop startet den mitgelieferten Empfänger nur bei aktiver allgemeiner
-WLAN-Sichtbarkeit. Die mDNS-Ankündigung verwendet den in Windows integrierten DNS-SD-Dienst. Windows-Bluetooth-Ankündigungen
+WLAN-Sichtbarkeit. Der Empfänger sendet seine mDNS-Ankündigung direkt über die gewählte WLAN-Schnittstelle. Windows-Bluetooth-Ankündigungen
 sind in diesem Build noch nicht implementiert. Die Bestätigung erfolgt über
 einen Windows-Dialog mit dem Quick-Share-Code. Vollständig empfangene Dateien
 landen im eingerichteten OpenDrop-Empfangsordner.

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from nearshare.core.connection import Events, InboundConnection, build_endpoint_info, random_endpoint_id
 from nearshare.core.mdns import SERVICE_TYPE, encode_instance_name
-from windows_mdns import WindowsAdvertisement
+from wifi_mdns import WifiAdvertisement
 
 log = logging.getLogger("OpenDrop.QuickShare")
 MAX_FILE_SIZE = 100 * 1024 * 1024
@@ -76,7 +76,7 @@ class Receiver:
             self.active = None
 
 
-async def run(address, index, inbox, name):
+async def run(address, inbox, name):
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -91,15 +91,22 @@ async def run(address, index, inbox, name):
     port = server.sockets[0].getsockname()[1]
     service_name = f"{encode_instance_name(random_endpoint_id())}.{SERVICE_TYPE}"
     endpoint_info = base64.urlsafe_b64encode(build_endpoint_info(name)).decode("ascii").rstrip("=")
-    advertisement = WindowsAdvertisement(address, index, service_name, port, endpoint_info)
+    advertisement = WifiAdvertisement(address, SERVICE_TYPE, service_name, port, endpoint_info)
     try:
         async with server:
-            await asyncio.to_thread(advertisement.start)
+            await advertisement.start()
             print("READY", flush=True)
-            await stop.wait()
+            stop_task = asyncio.create_task(stop.wait())
+            try:
+                done, _ = await asyncio.wait((stop_task, advertisement.reader), return_when=asyncio.FIRST_COMPLETED)
+                if advertisement.reader in done:
+                    advertisement.reader.result()
+            finally:
+                stop_task.cancel()
+                await asyncio.gather(stop_task, return_exceptions=True)
     finally:
         try:
-            await asyncio.to_thread(advertisement.stop)
+            await advertisement.stop()
         finally:
             if receiver.active is not None:
                 receiver.active.cancel()
@@ -109,4 +116,4 @@ async def run(address, index, inbox, name):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     address = str(ipaddress.IPv4Address(sys.argv[1]))
-    asyncio.run(run(address, int(sys.argv[2]), Path(sys.argv[3]).resolve(), sys.argv[4]))
+    asyncio.run(run(address, Path(sys.argv[2]).resolve(), sys.argv[3]))
