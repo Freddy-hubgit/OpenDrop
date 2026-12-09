@@ -210,6 +210,11 @@ function renderQuickShare({ status, peers, sending }) {
       button.disabled = busy;
       button.onclick = () => window.chrome.webview.postMessage('quick-share-send:' + peer.id);
       row.append(button);
+      if (peer.address) {
+        const address = document.createElement('small');
+        address.textContent = peer.address;
+        row.append(address);
+      }
       return row;
     };
     const named = ordered.filter(peer => peer.hasPublicName);

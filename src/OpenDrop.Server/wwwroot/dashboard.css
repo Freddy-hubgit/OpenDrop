@@ -71,7 +71,12 @@ body.dashboard {
 #receipts { display: grid; gap: .75rem; }
 .transfer-card p { color: var(--muted); overflow-wrap: anywhere; }
 .transfer-card h2 { overflow-wrap: anywhere; }
-#quick-share-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
+#quick-share-peers, #quick-share-unnamed-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
+#quick-share-peers small, #quick-share-unnamed-peers small {
+  display: block;
+  margin-top: .2rem;
+  color: var(--muted);
+}
 
 .settings-grid { display: grid; gap: 1rem; }
 .settings-path { overflow-wrap: anywhere; }

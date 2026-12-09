@@ -126,7 +126,8 @@ async def run(address, inbox, name):
         sendable = sorted((peer for peer in peers.values() if peer.port),
                           key=lambda peer: not peer.has_public_name)
         print("PEERS " + json.dumps([
-            {"id": peer.instance, "name": peer.device_name, "hasPublicName": peer.has_public_name}
+            {"id": peer.instance, "name": peer.device_name,
+             "hasPublicName": peer.has_public_name, "address": peer.host}
             for peer in sendable[:32]
         ]), flush=True)
 
