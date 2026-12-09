@@ -122,7 +122,24 @@
         <div class="card">
           <button id="check-airdrop" type="button">WLAN-Adapter prüfen</button>
           <p id="airdrop-status" role="status"></p>
-          <ul id="airdrop-adapters"></ul>
+        </div>
+        <div id="airdrop-results" class="diagnosis-results" hidden>
+          <section class="card" aria-labelledby="airdrop-readiness-heading">
+            <h2 id="airdrop-readiness-heading">AirDrop-Empfang</h2>
+            <ul id="airdrop-readiness" class="diagnosis-list"></ul>
+          </section>
+          <section class="card" aria-labelledby="airdrop-wifi-heading">
+            <h2 id="airdrop-wifi-heading">WLAN-Adapter und Treiber</h2>
+            <ul id="airdrop-adapters" class="diagnosis-list"></ul>
+            <details id="airdrop-driver-details" class="diagnosis-details">
+              <summary>Gemeldete Treiberfähigkeiten</summary>
+              <ul id="airdrop-capabilities" class="diagnosis-list"></ul>
+            </details>
+          </section>
+          <section class="card" aria-labelledby="airdrop-npcap-heading">
+            <h2 id="airdrop-npcap-heading">Npcap und Mitschnitt</h2>
+            <ul id="airdrop-npcap" class="diagnosis-list"></ul>
+          </section>
         </div>
       </section>
       <section id="settings-view" aria-labelledby="settings-heading" hidden>

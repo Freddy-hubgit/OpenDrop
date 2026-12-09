@@ -102,7 +102,12 @@ refresh();
 
 const checkAirDrop = document.querySelector('#check-airdrop');
 const airDropStatus = document.querySelector('#airdrop-status');
+const airDropResults = document.querySelector('#airdrop-results');
+const airDropReadiness = document.querySelector('#airdrop-readiness');
 const airDropAdapters = document.querySelector('#airdrop-adapters');
+const airDropCapabilities = document.querySelector('#airdrop-capabilities');
+const airDropDriverDetails = document.querySelector('#airdrop-driver-details');
+const airDropNpcap = document.querySelector('#airdrop-npcap');
 
 const airDropMarkers = {
   ok: { icon: '✓', label: 'Bestätigt' },
@@ -136,50 +141,61 @@ function capabilityState(line) {
 checkAirDrop.addEventListener('click', async () => {
   checkAirDrop.disabled = true;
   airDropStatus.textContent = 'WLAN-Adapter werden gesucht …';
-  airDropAdapters.replaceChildren();
+  airDropResults.hidden = true;
   try {
     const response = await fetch('/owner/airdrop', { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error();
     const result = await response.json();
-    const rows = [airDropRow('AirDrop-Empfang: OpenDrop hat noch keinen AWDL-Empfang implementiert.', 'blocked')];
+    const readiness = [airDropRow('OpenDrop hat noch keinen AWDL-Empfang implementiert.', 'blocked')];
+    if (result.state === 'monitor-unavailable')
+      readiness.push(airDropRow('Der WLAN-Adapter meldet keinen Monitor-Modus.', 'blocked'));
+
+    const adapters = [];
     if (result.interfaces.length === 0)
-      rows.push(airDropRow('Windows hat keinen WLAN-Adapter für die Diagnose gemeldet.', 'warning'));
+      adapters.push(airDropRow('Windows hat keinen WLAN-Adapter für die Diagnose gemeldet.', 'warning'));
 
     for (const adapter of result.interfaces) {
-      rows.push(airDropRow('WLAN-Adapter erkannt: ' + adapter.description, 'ok'));
+      adapters.push(airDropRow('WLAN-Adapter erkannt: ' + adapter.description, 'ok'));
       const mode = adapter.operationMode === 4 ? 'Managed' : adapter.operationMode === 2147483648 ? 'Monitor' :
         adapter.operationMode ?? ('Windows-Fehler ' + adapter.operationModeError);
       const channel = adapter.channel ?? ('Windows-Fehler ' + adapter.channelError);
       const state = adapter.operationMode == null || adapter.channel == null ? 'warning' : 'ok';
-      rows.push(airDropRow('Aktueller WLAN-Modus: ' + mode + ' · Kanal: ' + channel, state));
+      adapters.push(airDropRow('Aktueller WLAN-Modus: ' + mode + ' · Kanal: ' + channel, state));
     }
 
+    for (const note of result.notes)
+      adapters.push(airDropRow(note, 'warning'));
+
+    const capture = [];
     if (result.npcap.version)
-      rows.push(airDropRow('Npcap geladen: ' + result.npcap.version, 'ok'));
+      capture.push(airDropRow('Npcap geladen: ' + result.npcap.version, 'ok'));
     if (result.npcap.error)
-      rows.push(airDropRow(result.npcap.error, result.npcap.version ? 'warning' : 'blocked'));
+      capture.push(airDropRow(result.npcap.error, result.npcap.version ? 'warning' : 'blocked'));
+
+    if (!result.npcap.error && result.npcap.adapters.length === 0)
+      capture.push(airDropRow('Npcap hat keinen passenden WLAN-Adapter für den Mitschnitt gemeldet.', 'warning'));
 
     for (const adapter of result.npcap.adapters) {
       const description = result.interfaces.find(item => item.id === adapter.id)?.description ?? adapter.id;
       const code = adapter.monitorQuery;
       const monitor = code === 1 ? 'möglich' : code === 0 ? 'nicht verfügbar' :
         (adapter.error || ('Fehler ' + (code ?? 'unbekannt')));
-      rows.push(airDropRow(description + ' · Npcap-Monitor-Modus: ' + monitor,
+      capture.push(airDropRow(description + ' · Npcap-Monitor-Modus: ' + monitor,
         code === 1 ? 'ok' : code === 0 ? 'blocked' : 'warning'));
       const format = adapter.linkType || adapter.linkTypeError || 'unbekannt';
       const rawWifi = /^802\.11/.test(format);
-      rows.push(airDropRow('Aktuelles Mitschnittformat: ' + format +
+      capture.push(airDropRow('Aktuelles Mitschnittformat: ' + format +
         (rawWifi ? '' : ' · Rohe 802.11-Frames sind in diesem Modus nicht nachgewiesen.'),
         rawWifi ? 'ok' : 'warning'));
     }
 
-    for (const capability of result.capabilities)
-      rows.push(airDropRow(capability, capabilityState(capability)));
-    for (const note of result.notes)
-      rows.push(airDropRow(note, 'warning'));
-
+    airDropReadiness.replaceChildren(...readiness);
+    airDropAdapters.replaceChildren(...adapters);
+    airDropCapabilities.replaceChildren(...result.capabilities.map(line => airDropRow(line, capabilityState(line))));
+    airDropDriverDetails.hidden = result.capabilities.length === 0;
+    airDropNpcap.replaceChildren(...capture);
     airDropStatus.textContent = result.message;
-    airDropAdapters.replaceChildren(...rows);
+    airDropResults.hidden = false;
   } catch {
     airDropStatus.textContent = 'Der AirDrop-Status konnte nicht geladen werden.';
   } finally {
