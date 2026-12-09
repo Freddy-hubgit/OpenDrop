@@ -5,9 +5,10 @@ internal sealed class DesktopWindow : Form
 {
     private readonly CancellationTokenSource closed = new();
     private string? restartExecutable;
+    private Action<string?, bool>? selectSendFile;
 
     public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare, string? taskbarShortcut,
-        string? receiveFolder, string? folderPreference)
+        string? receiveFolder, string? folderPreference, string? initialSendFile)
     {
         Text = "OpenDrop Windows";
         var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -84,6 +85,22 @@ internal sealed class DesktopWindow : Form
         var version = typeof(DesktopWindow).Assembly.GetName().Version!.ToString(3);
         FormClosing += (_, e) => { if (installing) e.Cancel = true; };
         Controls.Add(webView);
+
+        var pendingSendFile = initialSendFile;
+        void SendFileSelection(bool navigate)
+        {
+            if (webView.CoreWebView2 is { } view && view.Source == owner.AbsoluteUri)
+                view.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    type = "explorer-send-file", name = Path.GetFileName(pendingSendFile), navigate
+                }));
+        }
+        selectSendFile = (file, navigate) =>
+        {
+            pendingSendFile = file;
+            SendFileSelection(navigate);
+            if (webView.CoreWebView2 is { } view && view.Source != owner.AbsoluteUri) GoHome();
+        };
 
         void SendSettings()
         {
@@ -187,6 +204,7 @@ internal sealed class DesktopWindow : Form
                     {
                         case "settings-init":
                             SendSettings();
+                            if (pendingSendFile is not null) SendFileSelection(true);
                             if (!checkedOnce) await CheckUpdatesAsync();
                             return;
                         case "settings-update-check":
@@ -194,6 +212,10 @@ internal sealed class DesktopWindow : Form
                             return;
                         case "settings-update-install":
                             await InstallUpdateAsync();
+                            return;
+                        case "explorer-send-clear":
+                            pendingSendFile = null;
+                            SendFileSelection(false);
                             return;
                         case "settings-folder":
                             ChooseReceiveFolder();
@@ -216,6 +238,19 @@ internal sealed class DesktopWindow : Form
                     {
                         var id = value[17..];
                         if (quickShare?.CanSend(id) != true) return;
+                        if (pendingSendFile is { } selected)
+                        {
+                            if (!File.Exists(selected))
+                                Notify("Die ausgewählte Datei wurde verschoben oder gelöscht.");
+                            else if (!quickShare.Send(id, selected))
+                            {
+                                Notify("Das Quick-Share-Gerät ist nicht mehr erreichbar.");
+                                return;
+                            }
+                            pendingSendFile = null;
+                            SendFileSelection(false);
+                            return;
+                        }
                         using var picker = new OpenFileDialog { Title = "Datei für Quick Share auswählen" };
                         if (picker.ShowDialog(this) == DialogResult.OK && !quickShare.Send(id, picker.FileName))
                             Notify("Das Quick-Share-Gerät ist nicht mehr erreichbar.");
@@ -326,7 +361,8 @@ internal sealed class DesktopWindow : Form
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     public static Task<string?> ShowAsync(string url, string? startupError = null,
-        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool prepareTaskbarLauncher = false, string? receiveFolder = null, string? folderPreference = null)
+        string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool prepareTaskbarLauncher = false, string? receiveFolder = null, string? folderPreference = null,
+        string? initialSendFile = null, Action<Func<string, bool>>? registerFileSender = null)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -337,7 +373,7 @@ internal sealed class DesktopWindow : Form
                 var taskbarShortcut = prepareTaskbarLauncher ? TaskbarLauncher.Prepare(Application.ExecutablePath) : null;
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
-                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut, receiveFolder, folderPreference);
+                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut, receiveFolder, folderPreference, initialSendFile);
                 if (registerWindow is not null)
                 {
                     _ = window.Handle;
@@ -346,6 +382,23 @@ internal sealed class DesktopWindow : Form
                         try
                         {
                             window.BeginInvoke(window.ShowWindow);
+                            return true;
+                        }
+                        catch (InvalidOperationException) { return false; }
+                    });
+                }
+                if (registerFileSender is not null)
+                {
+                    _ = window.Handle;
+                    registerFileSender(file =>
+                    {
+                        try
+                        {
+                            window.BeginInvoke(() =>
+                            {
+                                window.ShowWindow();
+                                window.selectSendFile?.Invoke(file, true);
+                            });
                             return true;
                         }
                         catch (InvalidOperationException) { return false; }

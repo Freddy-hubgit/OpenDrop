@@ -2,7 +2,7 @@
 // @id              opendrop-quick-settings
 // @name            OpenDrop in Windows-Schnelleinstellungen (Prototyp)
 // @description     Schaltet die Geräte-Sichtbarkeit von OpenDrop über Win+A um
-// @version         0.23
+// @version         0.24
 // @include         ShellHost.exe
 // @architecture    x86-64
 // @license         GPL-3.0
@@ -69,6 +69,15 @@ using Connect = int(WINAPI*)(void*, int, void*);
 Connect originalConnect;
 decltype(&LoadLibraryExW) originalLoadLibrary;
 
+bool TileEnabled() {
+    wchar_t localAppData[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData))) {
+        return true;
+    }
+    const auto marker = std::wstring(localAppData) + L"\\OpenDropWindows\\quick-tile-hidden";
+    return GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES;
+}
+
 bool StartOpenDropInBackground(BYTE action) {
     wchar_t localAppData[MAX_PATH];
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData))) {
@@ -121,6 +130,7 @@ void VisibilityPipePath(wchar_t (&path)[96]) {
 }
 
 ToggleResult SendVisibility(BYTE action) {
+    if (!TileEnabled()) return ToggleResult::Unavailable;
     static ULONGLONG launchedAt = 0;
     constexpr ULONGLONG StartupGraceMs = 2200;
     const auto now = GetTickCount64();
@@ -591,6 +601,10 @@ void AddOpenDropTile(const controls::Grid& grid) {
                 const winrt::Windows::Foundation::IInspectable&) mutable {
                 if (stopping) return;
                 try {
+                    if (!TileEnabled()) {
+                        tile.Visibility(xaml::Visibility::Collapsed);
+                        return;
+                    }
                     const bool logLayout = attempts == 7;
                     const bool placed = PlaceTile(grid, tile, button, caption, logLayout);
                     tile.Visibility(placed ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);

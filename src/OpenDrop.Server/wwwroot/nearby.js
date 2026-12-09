@@ -1,6 +1,17 @@
 const visible = document.querySelector('#visible');
 const friendsVisible = document.querySelector('#friends-visible');
 const quickMode = document.querySelector('#quick-mode');
+const quickTile = document.querySelector('#quick-tile');
+const explorerSend = document.querySelector('#explorer-send');
+const desktopSend = window.chrome?.webview;
+desktopSend?.addEventListener('message', ({ data }) => {
+  if (data?.type !== 'explorer-send-file') return;
+  document.querySelector('#explorer-send-file').textContent = data.name ? 'Zum Senden ausgewählt: ' + data.name : '';
+  explorerSend.hidden = !data.name;
+  if (data.name && data.navigate) document.querySelector('[aria-controls="devices-view"]').click();
+});
+document.querySelector('#explorer-send-clear').onclick = () => desktopSend?.postMessage('explorer-send-clear');
+
 const quickModeStatus = document.querySelector('#quick-mode-status');
 const savedFriends = document.querySelector('#saved-friends');
 const friendsStatus = document.querySelector('#friends-status');
@@ -19,7 +30,10 @@ async function loadQuickMode() {
   try {
     const response = await fetch('/owner/quick-visibility');
     if (!response.ok) throw new Error();
-    quickMode.value = (await response.json()).mode;
+    const settings = await response.json();
+    quickMode.value = settings.mode;
+    quickTile.checked = settings.tileEnabled;
+    quickTile.disabled = false;
     quickMode.disabled = false;
   } catch {
     quickModeStatus.textContent = 'Der Win+A-Modus konnte nicht geladen werden.';
@@ -40,6 +54,23 @@ quickMode.addEventListener('change', async () => {
   } catch {
     await loadQuickMode();
     quickModeStatus.textContent = 'Der Win+A-Modus konnte nicht gespeichert werden.';
+  }
+});
+quickTile.addEventListener('change', async () => {
+  quickTile.disabled = true;
+  quickModeStatus.textContent = '';
+  try {
+    const response = await fetch('/owner/quick-visibility/tile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-OpenDrop-UI': 'nearby' },
+      body: JSON.stringify({ enabled: quickTile.checked })
+    });
+    if (!response.ok) throw new Error();
+    quickTile.checked = (await response.json()).tileEnabled;
+    quickTile.disabled = false;
+  } catch {
+    await loadQuickMode();
+    quickModeStatus.textContent = 'Die Kachel-Einstellung konnte nicht gespeichert werden.';
   }
 });
 loadQuickMode();

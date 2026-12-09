@@ -12,7 +12,22 @@ internal static class TaskbarLauncher
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "OpenDropWindows");
         var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        return Prepare(currentExecutable, data, programs);
+        var shortcut = Prepare(currentExecutable, data, programs);
+        var sendTo = Environment.GetFolderPath(Environment.SpecialFolder.SendTo);
+        var bundled = Path.Combine(Path.GetDirectoryName(currentExecutable)!, LauncherName);
+        if (shortcut is not null && Directory.Exists(sendTo))
+        {
+            try
+            {
+                var launcher = Path.Combine(data, "OpenDrop.Send.exe");
+                if (!File.Exists(launcher)) File.Copy(bundled, launcher);
+                var sendShortcut = Path.Combine(sendTo, "Mit OpenDrop senden.lnk");
+                if (!File.Exists(sendShortcut)) CreateShortcut(sendShortcut, launcher);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException
+                or ArgumentException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+        }
+        return shortcut;
     }
 
     internal static string? Prepare(string currentExecutable, string data, string programs)

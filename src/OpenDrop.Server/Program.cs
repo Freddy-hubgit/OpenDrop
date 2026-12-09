@@ -23,6 +23,12 @@ if (args is ["--diagnose-awdl"])
 
 const long maxUploadBytes = 100L * 1024 * 1024;
 #if OPENDROP_DESKTOP
+var sendFile = args is ["--send-file", var path] && Path.IsPathFullyQualified(path) && File.Exists(path) ? path : null;
+if (args is ["--send-file", ..])
+{
+    if (sendFile is null) return;
+    args = [];
+}
 var quickBackground = args.Length > 0 && args[0] == "--quick-background";
 byte quickCommand = 1;
 if (quickBackground)
@@ -46,7 +52,8 @@ if (port is < 1024 or > 65535)
     throw new InvalidOperationException("OpenDrop:Port muss zwischen 1024 und 65535 liegen.");
 #if OPENDROP_DESKTOP
 if (quickBackground && await QuickVisibility.TrySendAsync(port, quickCommand)) return;
-if (!quickBackground && await QuickVisibility.TryShowAsync(port, 200)) return;
+if (sendFile is not null ? await QuickVisibility.TryQueueFileAsync(port, sendFile, 1100)
+    : !quickBackground && await QuickVisibility.TryShowAsync(port, 200)) return;
 #endif
 
 var localUrl = $"http://127.0.0.1:{port}";
@@ -207,8 +214,16 @@ app.MapGet("/owner/nearby", (HttpContext context) => IsOwner(context)
     ? Results.Ok(nearby.Snapshot())
     : Results.NotFound());
 app.MapGet("/owner/quick-visibility", (HttpContext context) => IsOwner(context)
-    ? Results.Ok(new { mode = quickVisibility.Mode })
+    ? Results.Ok(new { mode = quickVisibility.Mode, tileEnabled = quickVisibility.TileEnabled })
     : Results.NotFound());
+app.MapPost("/owner/quick-visibility/tile", (HttpContext context, QuickTile request) =>
+{
+    if (!IsOwnerAction(context)) return Results.BadRequest();
+    try { quickVisibility.SetTileEnabled(request.Enabled); }
+    catch (IOException) { return Results.StatusCode(500); }
+    catch (UnauthorizedAccessException) { return Results.StatusCode(500); }
+    return Results.Ok(new { tileEnabled = quickVisibility.TileEnabled });
+});
 app.MapPost("/owner/quick-visibility", (HttpContext context, QuickMode request) =>
     IsOwnerAction(context) && quickVisibility.SetMode(request.Mode)
         ? Results.Ok(new { mode = quickVisibility.Mode })
@@ -373,7 +388,8 @@ try
             await QuickVisibility.TrySendAsync(port, quickCommand);
             return;
         }
-        if (await QuickVisibility.TryShowAsync(port, 1200)) return;
+        if (sendFile is not null ? await QuickVisibility.TryQueueFileAsync(port, sendFile, 1200)
+            : await QuickVisibility.TryShowAsync(port, 1200)) return;
         await DesktopWindow.ShowAsync(localUrl + "/owner", "Der Empfangsserver konnte nicht starten: " + error.Message);
         return;
     }
@@ -384,6 +400,7 @@ try
         transferUrl: transferUrl, startHidden: quickBackground, inbox: store,
         receiveFolder: inbox, folderPreference: folderPreference,
         quickShare: app.Services.GetRequiredService<QuickShareReceiver>(), prepareTaskbarLauncher: port == 5180,
+        initialSendFile: sendFile, registerFileSender: quickVisibility.RegisterFileSender,
         registerWindow: show =>
         {
             quickVisibility.RegisterWindow(show);
@@ -426,6 +443,7 @@ static bool IsOwner(HttpContext context) =>
     context.Connection.RemoteIpAddress is { } remote &&
     IPAddress.IsLoopback(remote);
 
+internal sealed record QuickTile(bool Enabled);
 internal sealed record QuickMode(string Mode);
 internal sealed record Invitation(string Url, string DesktopUrl, byte[] TokenBytes,
     DateTimeOffset ExpiresAt, Guid Generation, byte[] Qr);

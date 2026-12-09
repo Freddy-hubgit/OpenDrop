@@ -10,12 +10,42 @@ internal sealed class QuickVisibility : BackgroundService
     private readonly object preferenceLock = new();
     private readonly TaskCompletionSource<Func<bool>> showWindow = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile string mode;
+    private readonly string tilePath;
+    private readonly TaskCompletionSource<Func<string, bool>> sendFile = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public bool TileEnabled => !File.Exists(tilePath);
+
+    public void SetTileEnabled(bool enabled)
+    {
+        if (enabled) File.Delete(tilePath);
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(tilePath)!);
+            File.WriteAllText(tilePath, "");
+        }
+    }
+
+    public void RegisterFileSender(Func<string, bool> send) => sendFile.TrySetResult(send);
+
+    public static Task<bool> TryQueueFileAsync(int port, string path, int timeoutMilliseconds)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(path);
+        if (bytes.Length is 0 or > 131072) return Task.FromResult(false);
+        var message = new byte[5 + bytes.Length];
+        message[0] = 7;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(1), bytes.Length);
+        bytes.CopyTo(message, 5);
+        return SendAsync(port, 7, timeoutMilliseconds, message);
+    }
 
     public QuickVisibility(NearbyDevices nearby, ConnectionRequests connections, string directory, int port)
     {
         this.nearby = nearby;
         this.connections = connections;
         pipeName = GetPipeName(port);
+        tilePath = Path.Combine(port == 5180 && OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows")
+            : directory, "quick-tile-hidden");
         preferencePath = Path.Combine(directory, "quick-visibility.txt");
         try { mode = File.ReadAllText(preferencePath) == "lan" ? "lan" : "friends"; }
         catch (IOException) { mode = "friends"; }
@@ -58,9 +88,9 @@ internal sealed class QuickVisibility : BackgroundService
 
     public void RegisterWindow(Func<bool> show) => showWindow.TrySetResult(show);
 
-    private static async Task<bool> SendAsync(int port, byte command, int timeoutMilliseconds)
+    private static async Task<bool> SendAsync(int port, byte command, int timeoutMilliseconds, byte[]? payload = null)
     {
-        var expectsReply = command is 2 or 5 or 6;
+        var expectsReply = command is 2 or 5 or 6 or 7;
         using var pipe = new NamedPipeClientStream(".", GetPipeName(port),
             expectsReply ? PipeDirection.InOut : PipeDirection.Out,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -69,9 +99,9 @@ internal sealed class QuickVisibility : BackgroundService
         {
             await pipe.ConnectAsync(timeout.Token);
             var message = new byte[] { command };
-            await pipe.WriteAsync(message, timeout.Token);
+            await pipe.WriteAsync(payload ?? message, timeout.Token);
             return !expectsReply || (await pipe.ReadAsync(message, timeout.Token) == 1 &&
-                message[0] == (command == 2 ? 3 : command == 5 ? 17 : 18));
+                message[0] == (command == 2 ? 3 : command == 5 ? 17 : command == 6 ? 18 : 8));
         }
         catch (OperationCanceledException) { }
         catch (IOException) { }
@@ -120,6 +150,19 @@ internal sealed class QuickVisibility : BackgroundService
                 }
                 else if (command[0] == 4)
                     await pipe.WriteAsync(new byte[] { (byte)(16 + nearby.QuickVisibilityState) }, timeout.Token);
+                else if (command[0] == 7)
+                {
+                    var size = new byte[4];
+                    await pipe.ReadExactlyAsync(size, timeout.Token);
+                    var length = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(size);
+                    if (length is <= 0 or > 131072) continue;
+                    var bytes = new byte[length];
+                    await pipe.ReadExactlyAsync(bytes, timeout.Token);
+                    var path = System.Text.Encoding.UTF8.GetString(bytes);
+                    if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) continue;
+                    var queue = await sendFile.Task.WaitAsync(timeout.Token);
+                    if (queue(path)) await pipe.WriteAsync(new byte[] { 8 }, timeout.Token);
+                }
                 else if (command[0] == 2)
                 {
                     var show = await showWindow.Task.WaitAsync(timeout.Token);

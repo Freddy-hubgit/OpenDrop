@@ -55,6 +55,11 @@
         <div class="card">
           <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
           <p id="quick-share-status" hidden></p>
+          <div id="explorer-send" hidden>
+            <p id="explorer-send-file" role="status"></p>
+            <p>Öffne Quick Share im Empfangsmodus am Zielgerät und wähle es hier aus.</p>
+            <button type="button" id="explorer-send-clear">Dateiauswahl aufheben</button>
+          </div>
           <div id="quick-share-send" hidden>
             <h2>Mit Quick Share senden</h2>
             <p id="quick-share-hint">Öffne am Zielgerät Quick Share → Empfangen.</p>
@@ -64,11 +69,13 @@
           <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
         </div>
         <div class="card folder-card">
-          <label for="quick-mode">Sichtbarkeit über den Win+A-Schalter</label>
+          <label for="quick-mode">Sichtbarkeit über das Quickmenü</label>
           <select id="quick-mode" disabled>
             <option value="friends">Nur Freunde</option>
             <option value="lan">Geräte im WLAN</option>
           </select>
+          <label><input type="checkbox" id="quick-tile" disabled> OpenDrop-Kachel im Quickmenü anzeigen</label>
+          <p>Erfordert die Windhawk-Mod ab Version 0.24.</p>
           <p id="quick-mode-status" role="status"></p>
         </div>
         <ul id="nearby-devices"></ul>
