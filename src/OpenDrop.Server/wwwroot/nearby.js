@@ -149,6 +149,17 @@ let quickBaseline;
 let refreshingQuickShare = false;
 let quickShareReady = false;
 
+function updateQuickListStatus() {
+  if (!quickShareReady || refreshingQuickShare) return;
+  if (quickPeers.some(peer => peer.hasPublicName)) {
+    quickRefreshState.textContent = '';
+  } else {
+    quickRefreshState.textContent = quickPeers.length
+      ? 'Kein Gerät mit öffentlichem Namen gefunden.'
+      : 'Noch keine Geräte gefunden. Öffne am Handy „Empfangen“.';
+  }
+}
+
 quickRefresh.addEventListener('click', async () => {
   refreshingQuickShare = true;
   quickRefresh.disabled = true;
@@ -160,13 +171,12 @@ quickRefresh.addEventListener('click', async () => {
       headers: { 'X-OpenDrop-UI': 'nearby' }
     });
     if (!response.ok) throw new Error();
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    await new Promise(resolve => setTimeout(resolve, 6500));
     const status = await fetch('/owner/quick-share');
     if (!status.ok) throw new Error();
     renderQuickShare(await status.json());
-    quickRefreshState.textContent = quickPeers.length
-      ? 'Suche aktualisiert. Neu auftauchende Geräte werden oben markiert.'
-      : 'Keine Quick-Share-Geräte gefunden. Öffne am Handy „Empfangen“.';
+    refreshingQuickShare = false;
+    updateQuickListStatus();
   } catch {
     quickRefreshState.textContent = 'Suche fehlgeschlagen. Prüfe, ob OpenDrop im WLAN sichtbar ist.';
   } finally {
@@ -186,12 +196,13 @@ function renderQuickShare({ status, peers, sending }) {
   quickPeers = peers;
   quickShareReady = status === 'Im WLAN angekündigt';
   quickRefresh.disabled = refreshingQuickShare || !quickShareReady;
-  const isNew = peer => quickBaseline !== undefined && quickBaseline.get(peer.id) !== peer.name;
+  const isNew = peer => peer.hasPublicName && quickBaseline?.size > 0 &&
+    quickBaseline.get(peer.id) !== peer.name;
   const ordered = [...peers].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) ||
     a.name.localeCompare(b.name, 'de'));
   const snapshot = JSON.stringify([ordered.map(peer => [peer, isNew(peer)]), busy]);
   if (snapshot !== quickPeerSnapshot) {
-    document.querySelector('#quick-share-peers').replaceChildren(...ordered.map(peer => {
+    const makeRow = peer => {
       const row = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
@@ -200,8 +211,16 @@ function renderQuickShare({ status, peers, sending }) {
       button.onclick = () => window.chrome.webview.postMessage('quick-share-send:' + peer.id);
       row.append(button);
       return row;
-    }));
+    };
+    const named = ordered.filter(peer => peer.hasPublicName);
+    const unnamed = ordered.filter(peer => !peer.hasPublicName);
+    document.querySelector('#quick-share-peers').replaceChildren(...named.map(makeRow));
+    const details = document.querySelector('#quick-share-unnamed');
+    details.hidden = unnamed.length === 0;
+    details.querySelector('summary').textContent = 'Geräte ohne öffentlichen Namen (' + unnamed.length + ')';
+    document.querySelector('#quick-share-unnamed-peers').replaceChildren(...unnamed.map(makeRow));
     quickPeerSnapshot = snapshot;
+    updateQuickListStatus();
   }
   document.querySelector('#quick-share-send-state').textContent = ({
     connecting: 'Verbindung wird aufgebaut …',

@@ -63,9 +63,14 @@
           <div id="quick-share-send" hidden>
             <h2>Mit Quick Share senden</h2>
             <button type="button" id="quick-share-refresh" disabled>Geräte aktualisieren</button>
-            <p id="quick-share-hint">Zum Wiedererkennen zuerst Quick Share am Handy schließen, dann hier aktualisieren und anschließend am Handy „Empfangen“ öffnen. Neu erkannte Geräte werden markiert.</p>
+            <p id="quick-share-hint">Öffne am entsperrten Handy Quick Share → Empfangen und lass die Seite geöffnet.</p>
             <p id="quick-share-refresh-state" role="status"></p>
             <ul id="quick-share-peers"></ul>
+            <details id="quick-share-unnamed" hidden>
+              <summary>Geräte ohne öffentlichen Namen</summary>
+              <p>Die Kurzkennung hilft beim Vergleichen innerhalb dieser Suche.</p>
+              <ul id="quick-share-unnamed-peers"></ul>
+            </details>
             <p id="quick-share-send-state" role="status"></p>
           </div>
           <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>

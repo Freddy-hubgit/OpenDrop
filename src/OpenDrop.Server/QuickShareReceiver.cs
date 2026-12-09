@@ -68,7 +68,7 @@ internal sealed class QuickShareReceiver(
         }
     }
 
-    private sealed record Peer(string Id, string Name);
+    private sealed record Peer(string Id, string Name, bool HasPublicName);
     private sealed record SendState(string State, string? Pin);
     private sealed record ReceivedFile(string Name, long Bytes, string? Sender);
 

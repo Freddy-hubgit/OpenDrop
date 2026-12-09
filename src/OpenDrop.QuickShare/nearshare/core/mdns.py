@@ -59,6 +59,7 @@ class Peer:
     instance: str
     endpoint_id: str
     device_name: str
+    has_public_name: bool
     device_type: int
     host: str
     port: int
@@ -192,9 +193,18 @@ class Browser:
     def refresh(self) -> None:
         if self._aiozc is None:
             return
+        loop = asyncio.get_running_loop()
+        browser = self._aiozc
+        self._query(browser)
+        loop.call_later(1, self._query, browser)
+        loop.call_later(3, self._query, browser)
+
+    def _query(self, browser: AsyncZeroconf) -> None:
+        if self._aiozc is not browser:
+            return
         query = DNSOutgoing(_FLAGS_QR_QUERY)
         query.add_question(DNSQuestion(SERVICE_TYPE, _TYPE_PTR, _CLASS_IN))
-        self._aiozc.zeroconf.async_send(query)
+        browser.zeroconf.async_send(query)
 
     async def stop(self) -> None:
         if self._aiozc is None:
@@ -236,12 +246,13 @@ class Browser:
                 device_name, device_type = parse_endpoint_info(_unb64(n.decode()))
             except (ValueError, IndexError):
                 pass
-        if device_name == "Unknown device":
+        has_public_name = device_name != "Unknown device"
+        if not has_public_name:
             label = _DEVICE_TYPE_LABEL.get(device_type, "Device")
             device_name = f"{label} ({endpoint_id})"
         self.peers[name] = Peer(instance=instance, endpoint_id=endpoint_id,
                                 device_name=device_name,
-                                device_type=device_type,
+                                has_public_name=has_public_name, device_type=device_type,
                                 host=addresses[0], port=info.port or 0)
         log.info("found peer %r at %s:%s", device_name, addresses[0], info.port)
         self.on_change(dict(self.peers))

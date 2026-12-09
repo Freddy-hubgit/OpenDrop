@@ -123,9 +123,11 @@ async def run(address, inbox, name):
     receiver = Receiver(name, inbox)
 
     def report_peers(peers):
+        sendable = sorted((peer for peer in peers.values() if peer.port),
+                          key=lambda peer: not peer.has_public_name)
         print("PEERS " + json.dumps([
-            {"id": peer.instance, "name": peer.device_name}
-            for peer in list(peers.values())[:32] if peer.port
+            {"id": peer.instance, "name": peer.device_name, "hasPublicName": peer.has_public_name}
+            for peer in sendable[:32]
         ]), flush=True)
 
     endpoint_id = random_endpoint_id()

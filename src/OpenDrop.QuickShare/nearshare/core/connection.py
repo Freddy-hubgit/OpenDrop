@@ -134,7 +134,8 @@ def parse_endpoint_info(info: bytes) -> tuple[str, int]:
     """Return (device_name, device_type) from an endpoint info blob."""
     device_type = (info[0] >> 1) & 0x07 if info else 0
     name = "Unknown device"
-    if len(info) > 18:
+    # Bit 4 marks announcements without a public device name.
+    if len(info) > 18 and not (info[0] & 0x10) and 0 < info[17] <= len(info) - 18:
         n = info[17]
         raw = info[18:18 + n]
         try:
