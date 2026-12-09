@@ -62,7 +62,9 @@
           </div>
           <div id="quick-share-send" hidden>
             <h2>Mit Quick Share senden</h2>
-            <p id="quick-share-hint">Öffne am Zielgerät Quick Share → Empfangen.</p>
+            <button type="button" id="quick-share-refresh" disabled>Geräte aktualisieren</button>
+            <p id="quick-share-hint">Zum Wiedererkennen zuerst Quick Share am Handy schließen, dann hier aktualisieren und anschließend am Handy „Empfangen“ öffnen. Neu erkannte Geräte werden markiert.</p>
+            <p id="quick-share-refresh-state" role="status"></p>
             <ul id="quick-share-peers"></ul>
             <p id="quick-share-send-state" role="status"></p>
           </div>

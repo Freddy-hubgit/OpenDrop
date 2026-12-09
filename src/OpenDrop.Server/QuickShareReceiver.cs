@@ -22,6 +22,25 @@ internal sealed class QuickShareReceiver(
         lock (requestLock) return new { status = Status, peers, sending };
     }
 
+    public bool Refresh()
+    {
+        lock (requestLock)
+        {
+            if (!nearby.IsVisible || currentProcess is null || Status != "Im WLAN angekündigt")
+                return false;
+            try
+            {
+                currentProcess.StandardInput.WriteLine("REFRESH");
+                currentProcess.StandardInput.Flush();
+                return true;
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
     public bool CanSend(string id)
     {
         lock (requestLock)

@@ -142,6 +142,39 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
 
 let quickPeerSnapshot = '';
 
+const quickRefresh = document.querySelector('#quick-share-refresh');
+const quickRefreshState = document.querySelector('#quick-share-refresh-state');
+let quickPeers = [];
+let quickBaseline;
+let refreshingQuickShare = false;
+let quickShareReady = false;
+
+quickRefresh.addEventListener('click', async () => {
+  refreshingQuickShare = true;
+  quickRefresh.disabled = true;
+  quickBaseline = new Map(quickPeers.map(peer => [peer.id, peer.name]));
+  quickRefreshState.textContent = 'Suche nach Quick-Share-Geräten …';
+  try {
+    const response = await fetch('/owner/quick-share/refresh', {
+      method: 'POST',
+      headers: { 'X-OpenDrop-UI': 'nearby' }
+    });
+    if (!response.ok) throw new Error();
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    const status = await fetch('/owner/quick-share');
+    if (!status.ok) throw new Error();
+    renderQuickShare(await status.json());
+    quickRefreshState.textContent = quickPeers.length
+      ? 'Suche aktualisiert. Neu auftauchende Geräte werden oben markiert.'
+      : 'Keine Quick-Share-Geräte gefunden. Öffne am Handy „Empfangen“.';
+  } catch {
+    quickRefreshState.textContent = 'Suche fehlgeschlagen. Prüfe, ob OpenDrop im WLAN sichtbar ist.';
+  } finally {
+    refreshingQuickShare = false;
+    quickRefresh.disabled = !quickShareReady;
+  }
+});
+
 function renderQuickShare({ status, peers, sending }) {
   const quickShare = document.querySelector('#quick-share-status');
   quickShare.textContent = 'Quick Share · ' + status;
@@ -150,13 +183,19 @@ function renderQuickShare({ status, peers, sending }) {
   panel.hidden = !window.chrome?.webview;
   if (panel.hidden) return;
   const busy = sending?.state === 'connecting' || sending?.state === 'pin';
-  const snapshot = JSON.stringify([peers, busy]);
+  quickPeers = peers;
+  quickShareReady = status === 'Im WLAN angekündigt';
+  quickRefresh.disabled = refreshingQuickShare || !quickShareReady;
+  const isNew = peer => quickBaseline !== undefined && quickBaseline.get(peer.id) !== peer.name;
+  const ordered = [...peers].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) ||
+    a.name.localeCompare(b.name, 'de'));
+  const snapshot = JSON.stringify([ordered.map(peer => [peer, isNew(peer)]), busy]);
   if (snapshot !== quickPeerSnapshot) {
-    document.querySelector('#quick-share-peers').replaceChildren(...peers.map(peer => {
+    document.querySelector('#quick-share-peers').replaceChildren(...ordered.map(peer => {
       const row = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = 'Datei an ' + peer.name + ' senden';
+      button.textContent = (isNew(peer) ? 'Neu · ' : '') + 'Datei an ' + peer.name + ' senden';
       button.disabled = busy;
       button.onclick = () => window.chrome.webview.postMessage('quick-share-send:' + peer.id);
       row.append(button);

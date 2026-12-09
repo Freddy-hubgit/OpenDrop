@@ -46,6 +46,9 @@ class Receiver:
             print("CLOSED " + request_id, flush=True)
 
     def respond(self, line, browser):
+        if line == "REFRESH":
+            browser.refresh()
+            return
         if line.startswith("SEND "):
             self.start_send(json.loads(line[5:]), browser)
             return

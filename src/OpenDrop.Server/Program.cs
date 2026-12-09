@@ -204,6 +204,9 @@ app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
 app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
     ? Results.Ok(context.RequestServices.GetRequiredService<QuickShareReceiver>().Snapshot())
     : Results.NotFound());
+app.MapPost("/owner/quick-share/refresh", (HttpContext context, QuickShareReceiver receiver) =>
+    !IsOwnerAction(context) ? Results.NotFound() :
+        receiver.Refresh() ? Results.Accepted() : Results.StatusCode(409));
 app.MapGet("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver) =>
     IsOwner(context) ? Results.Ok(new { request = receiver.GetRequest() }) : Results.NotFound());
 app.MapPost("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver,

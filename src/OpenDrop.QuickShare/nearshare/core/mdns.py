@@ -26,8 +26,10 @@ import socket
 from dataclasses import dataclass
 from typing import Callable
 
-from zeroconf import IPVersion, ServiceInfo, ServiceListener, Zeroconf
+from zeroconf import DNSOutgoing, DNSQuestion, IPVersion, ServiceInfo, ServiceListener, Zeroconf
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+
+from zeroconf.const import _CLASS_IN, _FLAGS_QR_QUERY, _TYPE_PTR
 
 from .connection import build_endpoint_info, parse_endpoint_info
 
@@ -186,6 +188,13 @@ class Browser:
 
         self._browser = AsyncServiceBrowser(self._aiozc.zeroconf, SERVICE_TYPE,
                                             listener=_Listener())
+
+    def refresh(self) -> None:
+        if self._aiozc is None:
+            return
+        query = DNSOutgoing(_FLAGS_QR_QUERY)
+        query.add_question(DNSQuestion(SERVICE_TYPE, _TYPE_PTR, _CLASS_IN))
+        self._aiozc.zeroconf.async_send(query)
 
     async def stop(self) -> None:
         if self._aiozc is None:
