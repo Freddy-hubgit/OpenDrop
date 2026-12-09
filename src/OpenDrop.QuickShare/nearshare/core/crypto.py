@@ -95,9 +95,11 @@ def pin_code(auth_string: bytes) -> str:
     mult = 1
     for b in auth_string:
         signed = b - 256 if b >= 128 else b
-        acc = (acc + signed * mult) % 9973
+        total = acc + signed * mult
+        # The Java and C++ remainder retains the sign of the dividend.
+        acc = -(abs(total) % 9973) if total < 0 else total % 9973
         mult = (mult * 31) % 9973
-    return f"{abs(acc) % 10000:04d}"
+    return f"{abs(acc):04d}"
 
 
 @dataclass
