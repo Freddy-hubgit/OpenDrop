@@ -51,10 +51,15 @@ async function refresh() {
         const title = document.createElement('h2');
         title.textContent = receipt.name;
         const details = document.createElement('p');
-        details.textContent = new Date(receipt.receivedAt).toLocaleString('de-DE') + ' · ' +
-          (receipt.sender || 'Absender unbekannt') + ' · ' + receipt.bytes.toLocaleString('de-DE') + ' Byte';
+        const direction = receipt.isOutgoing ? 'Gesendet' : 'Empfangen';
+        const peer = receipt.isOutgoing ? receipt.recipient : receipt.sender;
+        const party = peer
+          ? (receipt.isOutgoing ? 'An ' : 'Von ') + peer
+          : (receipt.isOutgoing ? 'Empfänger unbekannt' : 'Absender unbekannt');
+        details.textContent = [direction, new Date(receipt.receivedAt).toLocaleString('de-DE'),
+          party, receipt.bytes.toLocaleString('de-DE') + ' Byte'].join(' · ');
         item.append(title, details);
-        if (window.chrome?.webview) {
+        if (!receipt.isOutgoing && window.chrome?.webview) {
           const explorer = document.createElement('button');
           explorer.type = 'button';
           explorer.textContent = 'Im Explorer anzeigen';
@@ -99,6 +104,35 @@ const checkAirDrop = document.querySelector('#check-airdrop');
 const airDropStatus = document.querySelector('#airdrop-status');
 const airDropAdapters = document.querySelector('#airdrop-adapters');
 
+const airDropMarkers = {
+  ok: { icon: '✓', label: 'Bestätigt' },
+  warning: { icon: '!', label: 'Unklar oder eingeschränkt' },
+  blocked: { icon: '✕', label: 'Fehlt oder nicht unterstützt' }
+};
+
+function airDropRow(text, state) {
+  const item = document.createElement('li');
+  if (state) {
+    const marker = document.createElement('span');
+    marker.className = 'diagnosis-marker ' + state;
+    marker.setAttribute('role', 'img');
+    marker.setAttribute('aria-label', airDropMarkers[state].label);
+    marker.textContent = airDropMarkers[state].icon;
+    item.append(marker);
+  }
+  const description = document.createElement('span');
+  description.textContent = text;
+  item.append(description);
+  return item;
+}
+
+function capabilityState(line) {
+  const value = line.slice(line.indexOf(':') + 1).trim();
+  if (/^(nicht unterstützt|not supported|unsupported|nein|no)[.!]?$/i.test(value)) return 'blocked';
+  if (/^(unterstützt|supported|ja|yes)[.!]?$/i.test(value)) return 'ok';
+  return undefined;
+}
+
 checkAirDrop.addEventListener('click', async () => {
   checkAirDrop.disabled = true;
   airDropStatus.textContent = 'WLAN-Adapter werden gesucht …';
@@ -107,28 +141,45 @@ checkAirDrop.addEventListener('click', async () => {
     const response = await fetch('/owner/airdrop', { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error();
     const result = await response.json();
-    const interfaceDetails = result.interfaces.map(adapter => {
+    const rows = [airDropRow('AirDrop-Empfang: OpenDrop hat noch keinen AWDL-Empfang implementiert.', 'blocked')];
+    if (result.interfaces.length === 0)
+      rows.push(airDropRow('Windows hat keinen WLAN-Adapter für die Diagnose gemeldet.', 'warning'));
+
+    for (const adapter of result.interfaces) {
+      rows.push(airDropRow('WLAN-Adapter erkannt: ' + adapter.description, 'ok'));
       const mode = adapter.operationMode === 4 ? 'Managed' : adapter.operationMode === 2147483648 ? 'Monitor' :
         adapter.operationMode ?? ('Windows-Fehler ' + adapter.operationModeError);
-      return adapter.description + ' · Modus: ' + mode + ' · Kanal: ' +
-        (adapter.channel ?? ('Windows-Fehler ' + adapter.channelError));
-    });
-    const npcapDetails = result.npcap.adapters.map(adapter => {
+      const channel = adapter.channel ?? ('Windows-Fehler ' + adapter.channelError);
+      const state = adapter.operationMode == null || adapter.channel == null ? 'warning' : 'ok';
+      rows.push(airDropRow('Aktueller WLAN-Modus: ' + mode + ' · Kanal: ' + channel, state));
+    }
+
+    if (result.npcap.version)
+      rows.push(airDropRow('Npcap geladen: ' + result.npcap.version, 'ok'));
+    if (result.npcap.error)
+      rows.push(airDropRow(result.npcap.error, result.npcap.version ? 'warning' : 'blocked'));
+
+    for (const adapter of result.npcap.adapters) {
       const description = result.interfaces.find(item => item.id === adapter.id)?.description ?? adapter.id;
       const code = adapter.monitorQuery;
       const monitor = code === 1 ? 'möglich' : code === 0 ? 'nicht verfügbar' :
-        (adapter.error || ('Fehler ' + code));
+        (adapter.error || ('Fehler ' + (code ?? 'unbekannt')));
+      rows.push(airDropRow(description + ' · Npcap-Monitor-Modus: ' + monitor,
+        code === 1 ? 'ok' : code === 0 ? 'blocked' : 'warning'));
       const format = adapter.linkType || adapter.linkTypeError || 'unbekannt';
-      return description + ' · Npcap-Monitor-Modus: ' + monitor + ' · Aktuelles Mitschnittformat: ' + format;
-    });
-    const details = [...interfaceDetails, ...result.capabilities, result.npcap.version, result.npcap.error,
-      ...npcapDetails, ...result.notes].filter(Boolean);
+      const rawWifi = /^802\.11/.test(format);
+      rows.push(airDropRow('Aktuelles Mitschnittformat: ' + format +
+        (rawWifi ? '' : ' · Rohe 802.11-Frames sind in diesem Modus nicht nachgewiesen.'),
+        rawWifi ? 'ok' : 'warning'));
+    }
+
+    for (const capability of result.capabilities)
+      rows.push(airDropRow(capability, capabilityState(capability)));
+    for (const note of result.notes)
+      rows.push(airDropRow(note, 'warning'));
+
     airDropStatus.textContent = result.message;
-    airDropAdapters.replaceChildren(...details.map(adapter => {
-      const item = document.createElement('li');
-      item.textContent = adapter;
-      return item;
-    }));
+    airDropAdapters.replaceChildren(...rows);
   } catch {
     airDropStatus.textContent = 'Der AirDrop-Status konnte nicht geladen werden.';
   } finally {

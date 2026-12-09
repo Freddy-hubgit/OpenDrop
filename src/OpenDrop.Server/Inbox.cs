@@ -42,12 +42,19 @@ internal sealed class Inbox
         AddReceipt(new(Guid.NewGuid().ToString("N"), name, name, bytes, DateTimeOffset.UtcNow, sender));
     }
 
+    public void RecordOutgoing(string name, long bytes, string? recipient = null)
+    {
+        if (!IsValidNameForStorage(name) || name.Length > 255 || name.Any(char.IsControl) || bytes < 0) return;
+        AddReceipt(new(Guid.NewGuid().ToString("N"), name, null, bytes, DateTimeOffset.UtcNow,
+            IsOutgoing: true, Recipient: recipient));
+    }
+
     public string? GetReceiptPath(string id)
     {
         Receipt? receipt;
         lock (gate) receipt = receipts.FirstOrDefault(item => item.Id == id);
-        return receipt is not null && IsValidNameForStorage(receipt.StoredName)
-            ? Path.Combine(folder, receipt.StoredName) : null;
+        return receipt is { IsOutgoing: false, StoredName: { } name } && IsValidNameForStorage(name)
+            ? Path.Combine(folder, name) : null;
     }
 
     private static bool IsValidNameForStorage(string? name) =>
@@ -61,7 +68,7 @@ internal sealed class Inbox
             using var stream = File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return (JsonSerializer.Deserialize<Receipt[]>(stream) ?? [])
                 .Where(receipt => receipt is not null && Guid.TryParseExact(receipt.Id, "N", out _) &&
-                    IsValidNameForStorage(receipt.StoredName))
+                    (receipt.IsOutgoing ? IsValidNameForStorage(receipt.Name) : IsValidNameForStorage(receipt.StoredName)))
                 .TakeLast(HistoryLimit).ToArray();
         }
         catch (FileNotFoundException) { return []; }
@@ -159,5 +166,6 @@ internal sealed class Inbox
     }
 }
 
-internal sealed record Receipt(string Id, string Name, string StoredName, long Bytes, DateTimeOffset ReceivedAt, string? Sender = null);
+internal sealed record Receipt(string Id, string Name, string? StoredName, long Bytes, DateTimeOffset ReceivedAt,
+    string? Sender = null, bool IsOutgoing = false, string? Recipient = null);
 internal sealed class UploadTooLargeException : Exception { }

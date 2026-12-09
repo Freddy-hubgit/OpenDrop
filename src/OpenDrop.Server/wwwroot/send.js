@@ -39,6 +39,9 @@ form.addEventListener('submit', event => {
     if (upload.status === 201) {
       const receipt = upload.response;
       status.textContent = receipt.name + ' wurde empfangen (' + receipt.bytes.toLocaleString() + ' Byte).';
+      window.chrome?.webview?.postMessage('upload-sent:' + JSON.stringify({
+        name: file.name, bytes: file.size
+      }));
       form.reset();
     } else {
       status.textContent = upload.response?.detail ?? 'Der Upload ist fehlgeschlagen (HTTP ' + upload.status + ').';

@@ -70,6 +70,7 @@ internal sealed class QuickShareReceiver(
 
     private sealed record Peer(string Id, string Name, bool HasPublicName);
     private sealed record SendState(string State, string? Pin);
+    private sealed record SendEvent(string State, string? Pin, string? FileName, long? Bytes, string? Recipient);
     private sealed record ReceivedFile(string Name, long Bytes, string? Sender);
 
     public void RegisterWindow(Func<bool> show)
@@ -125,7 +126,16 @@ internal sealed class QuickShareReceiver(
                     if (line.StartsWith("PEERS ", StringComparison.Ordinal))
                         peers = JsonSerializer.Deserialize<Peer[]>(line[6..], Protocol) ?? [];
                     else if (line.StartsWith("SEND_STATE ", StringComparison.Ordinal))
-                        sending = JsonSerializer.Deserialize<SendState>(line[11..], Protocol) ?? new("failed", null);
+                    {
+                        if (JsonSerializer.Deserialize<SendEvent>(line[11..], Protocol) is { } update)
+                        {
+                            if (update is { State: "sent", FileName: { } name, Bytes: { } bytes } &&
+                                sending.State is "connecting" or "pin")
+                                store.RecordOutgoing(name, bytes, update.Recipient);
+                            sending = new(update.State, update.Pin);
+                        }
+                        else sending = new("failed", null);
+                    }
                     else if (JsonSerializer.Deserialize<ReceivedFile>(line[9..], Protocol) is { } file)
                         store.RecordQuickShare(file.Name, file.Bytes, file.Sender);
                 }

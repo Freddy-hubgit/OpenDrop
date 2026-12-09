@@ -5,6 +5,7 @@ internal sealed class DesktopWindow : Form
 {
     private readonly CancellationTokenSource closed = new();
     private string? restartExecutable;
+    private sealed record SentUpload(string Name, long Bytes);
     private Action<string?, bool>? selectSendFile;
 
     public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare, string? taskbarShortcut,
@@ -197,6 +198,20 @@ internal sealed class DesktopWindow : Form
                     if (value == "home" && IsAppUrl(e.Source))
                     {
                         GoHome();
+                        return;
+                    }
+                    if (value.StartsWith("upload-sent:", StringComparison.Ordinal) && value.Length < 4096 &&
+                        connectedOrigin is not null && Uri.TryCreate(e.Source, UriKind.Absolute, out var source) &&
+                        source.GetLeftPart(UriPartial.Authority) == connectedOrigin && source.AbsolutePath == "/")
+                    {
+                        try
+                        {
+                            var upload = System.Text.Json.JsonSerializer.Deserialize<SentUpload>(value[12..],
+                                System.Text.Json.JsonSerializerOptions.Web);
+                            if (upload is { Name: { } name, Bytes: >= 0 and <= 100L * 1024 * 1024 } && Inbox.IsValidName(name))
+                                inbox?.RecordOutgoing(name, upload.Bytes);
+                        }
+                        catch (System.Text.Json.JsonException) { }
                         return;
                     }
                     if (e.Source != owner.AbsoluteUri) return;

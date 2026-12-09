@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 internal sealed record AirDropStatus(string State, string Message, string[] Adapters,
@@ -55,11 +56,19 @@ internal sealed record AirDropStatus(string State, string Message, string[] Adap
             if (!process.Start()) return [];
             try
             {
-                var output = process.StandardOutput.ReadToEndAsync(limit.Token);
+                using var buffer = new MemoryStream();
+                var legacyEncoding = process.StandardOutput.CurrentEncoding;
+                var output = process.StandardOutput.BaseStream.CopyToAsync(buffer, limit.Token);
                 var errors = process.StandardError.ReadToEndAsync(limit.Token);
                 await process.WaitForExitAsync(limit.Token);
                 await errors;
-                return process.ExitCode == 0 ? (await output).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) : [];
+                await output;
+                if (process.ExitCode != 0) return [];
+                var bytes = buffer.ToArray();
+                string text;
+                try { text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes); }
+                catch (DecoderFallbackException) { text = legacyEncoding.GetString(bytes); }
+                return text.TrimStart('\uFEFF').Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             }
             finally
             {

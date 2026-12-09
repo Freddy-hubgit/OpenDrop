@@ -77,7 +77,11 @@ class Receiver:
             report("pin")
 
         try:
-            if peer is None or not peer.port or not path.is_file() or path.stat().st_size > MAX_FILE_SIZE:
+            if peer is None or not peer.port or not path.is_file():
+                report("unavailable")
+                return
+            size = path.stat().st_size
+            if size > MAX_FILE_SIZE:
                 report("unavailable")
                 return
             events = Events(on_pin=show_pin)
@@ -85,7 +89,10 @@ class Receiver:
             connection = OutboundConnection(peer.host, peer.port, events, self.device_name, [path],
                                             peer_name=peer.device_name)
             await asyncio.wait_for(connection.run(), 360)
-            report("sent")
+            print("SEND_STATE " + json.dumps({
+                "state": "sent", "pin": pin, "fileName": path.name, "bytes": size,
+                "recipient": peer.device_name,
+            }), flush=True)
         except TransferDeclined:
             report("declined")
         except Exception as error:
