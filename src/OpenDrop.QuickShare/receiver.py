@@ -11,7 +11,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from nearshare.core.connection import Events, InboundConnection, OutboundConnection, build_endpoint_info, random_endpoint_id
+from nearshare.core.connection import Events, InboundConnection, OutboundConnection, TransferDeclined, build_endpoint_info, random_endpoint_id
 from nearshare.core.mdns import Browser, SERVICE_TYPE, encode_instance_name
 from wifi_mdns import WifiAdvertisement
 
@@ -66,19 +66,28 @@ class Receiver:
         self.outgoing = asyncio.create_task(self.send(peer, path))
 
     async def send(self, peer, path):
-        def report(state, pin=None):
+        pin = None
+
+        def report(state):
             print("SEND_STATE " + json.dumps({"state": state, "pin": pin}), flush=True)
+
+        def show_pin(_, code):
+            nonlocal pin
+            pin = code
+            report("pin")
 
         try:
             if peer is None or not peer.port or not path.is_file() or path.stat().st_size > MAX_FILE_SIZE:
                 report("unavailable")
                 return
-            events = Events(on_pin=lambda _, pin: report("pin", pin))
+            events = Events(on_pin=show_pin)
             report("connecting")
             connection = OutboundConnection(peer.host, peer.port, events, self.device_name, [path],
                                             peer_name=peer.device_name)
             await asyncio.wait_for(connection.run(), 360)
             report("sent")
+        except TransferDeclined:
+            report("declined")
         except Exception as error:
             log.info("Outgoing transfer failed: %s", error)
             report("failed")

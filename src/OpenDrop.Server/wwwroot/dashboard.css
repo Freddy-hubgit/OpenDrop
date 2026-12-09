@@ -71,6 +71,17 @@ body.dashboard {
 #receipts { display: grid; gap: .75rem; }
 .transfer-card p { color: var(--muted); overflow-wrap: anywhere; }
 .transfer-card h2 { overflow-wrap: anywhere; }
+#quick-share-transfer {
+  padding: .8rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  background: var(--surface);
+}
+#quick-share-transfer p { margin: 0; }
+#quick-share-transfer.transfer-error { border-color: #e58b93; }
+#quick-share-send-pin strong { font-size: 1.7rem; letter-spacing: .12em; }
+
 #quick-share-peers, #quick-share-unnamed-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
 #quick-share-peers small, #quick-share-unnamed-peers small {
   display: block;

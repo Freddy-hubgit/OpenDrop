@@ -650,6 +650,10 @@ class InboundConnection(_ConnectionBase):
 
 # ---------------------------------------------------------------- outbound
 
+class TransferDeclined(HandshakeError):
+    """The peer explicitly rejected the connection or transfer."""
+
+
 class OutboundConnection(_ConnectionBase):
     """Sends files to a discovered peer (Android phone, or another
     machine running a Nearby Share receiver)."""
@@ -724,10 +728,13 @@ class OutboundConnection(_ConnectionBase):
         peer_resp = ow.OfflineFrame()
         peer_resp.ParseFromString(
             await read_frame(self.reader, MAX_PLAINTEXT_FRAME))
-        if (peer_resp.v1.type != ow.V1Frame.CONNECTION_RESPONSE or
-                peer_resp.v1.connection_response.response !=
-                ow.ConnectionResponseFrame.ACCEPT):
-            raise HandshakeError("peer rejected connection")
+        if peer_resp.v1.type != ow.V1Frame.CONNECTION_RESPONSE:
+            raise HandshakeError("expected CONNECTION_RESPONSE")
+        response = peer_resp.v1.connection_response.response
+        if response == ow.ConnectionResponseFrame.REJECT:
+            raise TransferDeclined("peer rejected connection")
+        if response != ow.ConnectionResponseFrame.ACCEPT:
+            raise HandshakeError("connection was not accepted")
 
         pke = wf.Frame()
         pke.version = wf.Frame.V1
@@ -772,9 +779,11 @@ class OutboundConnection(_ConnectionBase):
         resp = await self._recv_sharing_frame()
         if resp.v1.type != wf.V1Frame.RESPONSE:
             raise HandshakeError("expected RESPONSE")
-        if (resp.v1.connection_response.status !=
-                wf.ConnectionResponseFrame.ACCEPT):
-            raise HandshakeError("receiver declined the transfer")
+        status = resp.v1.connection_response.status
+        if status == wf.ConnectionResponseFrame.REJECT:
+            raise TransferDeclined("receiver declined the transfer")
+        if status != wf.ConnectionResponseFrame.ACCEPT:
+            raise HandshakeError(f"receiver did not accept the transfer (status {status})")
 
         total = sum(size for _, _, size in payload_ids)
         done = 0

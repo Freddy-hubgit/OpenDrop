@@ -227,13 +227,28 @@ function renderQuickShare({ status, peers, sending }) {
     quickPeerSnapshot = snapshot;
     updateQuickListStatus();
   }
-  document.querySelector('#quick-share-send-state').textContent = ({
+  const transfer = document.querySelector('#quick-share-transfer');
+  const pin = document.querySelector('#quick-share-send-pin');
+  const statusLine = document.querySelector('#quick-share-send-state');
+  const code = /^\d{4}$/.test(sending?.pin ?? '') ? sending.pin : '';
+  const message = ({
     connecting: 'Verbindung wird aufgebaut …',
-    pin: 'PIN ' + sending?.pin + ' · Vergleiche ihn mit dem Zielgerät und bestätige dort.',
+    pin: 'Vergleiche die PIN auf beiden Geräten und bestätige am Zielgerät.',
     sent: 'Datei gesendet.',
-    failed: 'Übertragung fehlgeschlagen oder am Zielgerät abgelehnt.',
+    declined: 'Übertragung abgelehnt. Die Datei wurde nicht gesendet.',
+    failed: 'Die Übertragung ist fehlgeschlagen.',
     unavailable: 'Gerät oder Datei nicht verfügbar. Maximal 100 MiB pro Datei.'
   })[sending?.state] ?? '';
+  const changed = statusLine.textContent !== message || pin.querySelector('strong').textContent !== code;
+  transfer.hidden = !message && !code;
+  transfer.classList.toggle('transfer-error', ['declined', 'failed', 'unavailable'].includes(sending?.state));
+  pin.hidden = !code;
+  if (changed) {
+    statusLine.textContent = message;
+    pin.querySelector('strong').textContent = code;
+    if (message && !document.querySelector('#devices-view').hidden)
+      transfer.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 async function fetchPeers(options) {
