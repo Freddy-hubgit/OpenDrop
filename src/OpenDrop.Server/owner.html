@@ -67,7 +67,14 @@
               <p id="quick-share-send-state" role="status"></p>
             </div>
             <button type="button" id="quick-share-refresh" disabled>Geräte aktualisieren</button>
-            <p id="quick-share-hint">Öffne am entsperrten Handy Quick Share → Empfangen und lass die Seite geöffnet.</p>
+            <aside id="quick-share-hint" aria-labelledby="quick-share-hint-heading" hidden>
+              <h3 id="quick-share-hint-heading">So findest du dein Handy</h3>
+              <ol>
+                <li>Verbinde Laptop und Handy mit demselben WLAN.</li>
+                <li>Öffne am entsperrten Handy <strong>Quick Share → Empfangen</strong> und lass die Seite geöffnet.</li>
+                <li>Klicke hier auf <strong>Geräte aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
+              </ol>
+            </aside>
             <p id="quick-share-refresh-state" role="status"></p>
             <ul id="quick-share-peers"></ul>
             <details id="quick-share-unnamed" hidden>

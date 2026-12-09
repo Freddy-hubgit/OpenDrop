@@ -109,8 +109,10 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
     const name = document.createElement('strong');
     const detail = document.createElement('small');
     name.textContent = peer.name;
-    detail.textContent = peer.address + (peer.isFriend ? ' · Freund' : '') + (peer.origin ? '' : ' · HTTPS-Empfang aus');
-    item.append(name, detail);
+    detail.textContent = [peer.isFriend ? 'Freund' : '', peer.origin ? '' : 'HTTPS-Empfang aus']
+      .filter(Boolean).join(' · ');
+    item.append(name);
+    if (detail.textContent) item.append(detail);
     if (peer.origin) {
       const choose = document.createElement('button');
       if (peer.pin && window.chrome?.webview) {
@@ -141,6 +143,27 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
 }
 
 let quickPeerSnapshot = '';
+
+const quickShareView = document.querySelector('#devices-view');
+const quickSharePanel = document.querySelector('#quick-share-send');
+const quickShareHint = document.querySelector('#quick-share-hint');
+let quickShareHintTimer;
+
+function updateQuickShareHint() {
+  clearTimeout(quickShareHintTimer);
+  const show = !quickShareView.hidden && !quickSharePanel.hidden && !document.hidden;
+  if (!show) {
+    quickShareHint.hidden = true;
+  } else if (quickShareHint.hidden) {
+    quickShareHintTimer = setTimeout(() => { quickShareHint.hidden = false; }, 10000);
+  }
+}
+
+const quickShareVisibility = new MutationObserver(updateQuickShareHint);
+for (const element of [quickShareView, quickSharePanel])
+  quickShareVisibility.observe(element, { attributeFilter: ['hidden'] });
+document.addEventListener('visibilitychange', updateQuickShareHint);
+updateQuickShareHint();
 
 const quickRefresh = document.querySelector('#quick-share-refresh');
 const quickRefreshState = document.querySelector('#quick-share-refresh-state');
@@ -189,9 +212,9 @@ function renderQuickShare({ status, peers, sending }) {
   const quickShare = document.querySelector('#quick-share-status');
   quickShare.textContent = 'Quick Share · ' + status;
   quickShare.hidden = false;
-  const panel = document.querySelector('#quick-share-send');
-  panel.hidden = !window.chrome?.webview;
-  if (panel.hidden) return;
+  const hidden = !window.chrome?.webview;
+  if (quickSharePanel.hidden !== hidden) quickSharePanel.hidden = hidden;
+  if (hidden) return;
   const busy = sending?.state === 'connecting' || sending?.state === 'pin';
   quickPeers = peers;
   quickShareReady = status === 'Im WLAN angekündigt';
@@ -210,11 +233,6 @@ function renderQuickShare({ status, peers, sending }) {
       button.disabled = busy;
       button.onclick = () => window.chrome.webview.postMessage('quick-share-send:' + peer.id);
       row.append(button);
-      if (peer.address) {
-        const address = document.createElement('small');
-        address.textContent = peer.address;
-        row.append(address);
-      }
       return row;
     };
     const named = ordered.filter(peer => peer.hasPublicName);
@@ -246,7 +264,7 @@ function renderQuickShare({ status, peers, sending }) {
   if (changed) {
     statusLine.textContent = message;
     pin.querySelector('strong').textContent = code;
-    if (message && !document.querySelector('#devices-view').hidden)
+    if (message && !quickShareView.hidden)
       transfer.scrollIntoView({ block: 'nearest' });
   }
 }

@@ -83,11 +83,9 @@ body.dashboard {
 #quick-share-send-pin strong { font-size: 1.7rem; letter-spacing: .12em; }
 
 #quick-share-peers, #quick-share-unnamed-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
-#quick-share-peers small, #quick-share-unnamed-peers small {
-  display: block;
-  margin-top: .2rem;
-  color: var(--muted);
-}
+#quick-share-hint { margin-top: 1rem; color: var(--muted); }
+#quick-share-hint h3 { margin: 0; color: var(--text); }
+#quick-share-hint ol { margin: .4rem 0 0; padding-inline-start: 1.4rem; }
 
 .settings-grid { display: grid; gap: 1rem; }
 .settings-path { overflow-wrap: anywhere; }
