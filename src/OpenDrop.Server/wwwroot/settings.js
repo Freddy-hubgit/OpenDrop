@@ -3,10 +3,12 @@ if (desktop) {
   const updateCheck = document.querySelector('#settings-update-check');
   const updateInstall = document.querySelector('#settings-update-install');
   const folder = document.querySelector('#settings-folder');
+  const browserHttps = document.querySelector('#settings-browser-https');
+  const browserCertificates = document.querySelector('#settings-browser-certificates');
   const taskbar = document.querySelector('#settings-taskbar');
 
   document.querySelector('#settings-navigation').hidden = false;
-  for (const control of [updateCheck, updateInstall, folder, taskbar]) {
+  for (const control of [updateCheck, updateInstall, folder, taskbar, browserHttps, browserCertificates]) {
     control.addEventListener('click', () => desktop.postMessage(control.id));
   }
   desktop.addEventListener('message', ({ data }) => {
@@ -26,6 +28,13 @@ if (desktop) {
     updateInstall.disabled = data.installing || data.checking;
     folder.disabled = !data.canChooseFolder || data.installing;
     taskbar.disabled = !data.hasTaskbarStarter;
+    browserHttps.disabled = !data.browserTlsAvailable;
+    browserCertificates.disabled = !data.browserTlsEnabled;
+    browserHttps.textContent = data.browserTlsEnabled ? 'Lokales HTTPS ausschalten' : 'Lokales HTTPS einrichten';
+    document.querySelector('#settings-browser-status').textContent = data.browserTlsError ??
+      (!data.browserTlsAvailable ? 'Die HTTPS-Konfiguration wird über den Start vorgegeben.' :
+        data.browserTlsEnabled !== data.browserTls ? 'Beende OpenDrop vollständig und starte es erneut. Verbinde den Laptop mit dem WLAN.' :
+        data.browserTls ? 'Lokales HTTPS ist aktiv.' : 'Lokales HTTPS ist ausgeschaltet.');
   });
   desktop.postMessage('settings-init');
 }

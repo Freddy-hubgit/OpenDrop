@@ -89,16 +89,34 @@ if (settings["LanIp"] is { Length: > 0 } lanIp)
     transferUrl = new UriBuilder("https", host, port).Uri.GetLeftPart(UriPartial.Authority);
 }
 
-var appOnlyTls = false;
+var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows");
+var desktopTls = false;
+var browserTls = false;
 #if OPENDROP_DESKTOP
+var browserCertificate = settings["LanIp"] is null ? new BrowserCertificate(friendDirectory) : null;
+string? browserTlsError = null;
 if (lanAddress is null && PeerCertificate.FindWifiAddress() is { } wifiAddress)
 {
-    certificate = PeerCertificate.Create(wifiAddress);
+    if (browserCertificate?.Enabled == true)
+    {
+        try
+        {
+            certificate = browserCertificate.CreateServerCertificate(wifiAddress);
+            browserTls = true;
+        }
+        catch (Exception error) when (error is CryptographicException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            browserTlsError = "Das lokale HTTPS-Zertifikat konnte nicht geladen werden.";
+        }
+    }
+    certificate ??= PeerCertificate.Create(wifiAddress);
     lanAddress = wifiAddress;
     transferUrl = new UriBuilder("https", wifiAddress.ToString(), port).Uri.GetLeftPart(UriPartial.Authority);
-    appOnlyTls = true;
+    desktopTls = true;
 }
 #endif
+var appOnlyTls = desktopTls && !browserTls;
 using var tlsCertificate = certificate;
 var allowedLanHost = new Uri(transferUrl).Host;
 builder.WebHost.ConfigureKestrel(server =>
@@ -110,8 +128,6 @@ builder.WebHost.ConfigureKestrel(server =>
             https => https.ServerCertificateChain = certificateChain));
 });
 
-var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows");
 var folderPreference = settings["Inbox"] is null ? Path.Combine(friendDirectory, "receive-folder.txt") : null;
 var inbox = Path.GetFullPath(settings["Inbox"] ??
     (folderPreference is null ? null : ReceiveFolderPreference.Read(folderPreference)) ?? WindowsDownloads.GetPath());
@@ -120,7 +136,7 @@ Invitation CreateInvitation()
 {
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     var url = $"{(appOnlyTls ? localUrl : transferUrl)}/#pair={token}";
-    var desktopUrl = appOnlyTls
+    var desktopUrl = desktopTls
         ? $"{transferUrl}/#pair={token}&pin={certificate!.GetCertHashString(HashAlgorithmName.SHA256)}"
         : url;
     return new(url, desktopUrl, Encoding.ASCII.GetBytes(token), DateTimeOffset.UtcNow.AddMinutes(15),
@@ -128,7 +144,7 @@ Invitation CreateInvitation()
 }
 var activeInvitation = CreateInvitation();
 using var uploadSlot = new SemaphoreSlim(1);
-var certificatePin = appOnlyTls ? certificate!.GetCertHashString(HashAlgorithmName.SHA256) : null;
+var certificatePin = desktopTls ? certificate!.GetCertHashString(HashAlgorithmName.SHA256) : null;
 var friends = new FriendBook(friendDirectory);
 var nearby = new NearbyDevices(lanAddress is null ? null : transferUrl, certificatePin, friends);
 var connections = new ConnectionRequests(certificatePin, transferUrl, friends);
@@ -158,7 +174,7 @@ app.Use(async (context, next) =>
         context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
         limit.MaxRequestBodySize = 4096;
 
-    if (appOnlyTls && context.Request.IsHttps && !nearby.IsDiscoverable)
+    if (desktopTls && context.Request.IsHttps && !nearby.IsDiscoverable)
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         return;
@@ -187,8 +203,8 @@ app.MapGet("/owner/invitation", (HttpContext context) =>
     return Results.Ok(new
     {
         invitation = current.Url,
-        windowsInvitation = appOnlyTls && !nearby.IsVisible ? null : current.DesktopUrl,
-        appOnlyTls, current.ExpiresAt, current.Generation, inbox, receipts = store.RecentReceipts(), store.HistorySaveFailed
+        windowsInvitation = desktopTls && !nearby.IsVisible ? null : current.DesktopUrl,
+        appOnlyTls, browserTls, visible = nearby.IsVisible, current.ExpiresAt, current.Generation, inbox, receipts = store.RecentReceipts(), store.HistorySaveFailed
     });
 });
 app.MapPost("/owner/invitation/renew", (HttpContext context) =>
@@ -290,11 +306,11 @@ app.MapPost("/owner/request/status", async (HttpContext context, SendOffer offer
 });
 
 app.MapPost("/peer/request", (HttpContext context, IncomingOffer offer) =>
-    appOnlyTls && nearby.IsDiscoverable && context.Request.IsHttps && context.Connection.RemoteIpAddress is { } address
+    desktopTls && nearby.IsDiscoverable && context.Request.IsHttps && context.Connection.RemoteIpAddress is { } address
         && (nearby.IsVisible || (nearby.FriendsVisible && friends.Contains(offer.FriendKey)))
         ? Results.Ok(connections.Receive(address, offer)) : Results.NotFound());
 app.MapPost("/peer/request/status", (HttpContext context, OfferProof offer) =>
-    appOnlyTls && nearby.IsDiscoverable && context.Request.IsHttps && context.Connection.RemoteIpAddress is { } address &&
+    desktopTls && nearby.IsDiscoverable && context.Request.IsHttps && context.Connection.RemoteIpAddress is { } address &&
     Guid.TryParseExact(offer.Id, "N", out _)
         ? Results.Ok(connections.Status(address, offer.Id, offer.Secret)) : Results.NotFound());
 
@@ -311,7 +327,7 @@ app.MapPost("/api/upload", async (HttpContext context) =>
     var authorization = request.Headers.Authorization.ToString();
     var sender = request.IsHttps ? connections.GetUploadSender(context.Connection.RemoteIpAddress, authorization) : null;
     var approved = sender is not null;
-    if (appOnlyTls && request.IsHttps && !nearby.IsVisible && !approved)
+    if (desktopTls && request.IsHttps && !nearby.IsVisible && !approved)
         return Results.Problem("In diesem Modus ist eine bestätigte Freundesanfrage nötig.", statusCode: 401);
     var current = Volatile.Read(ref activeInvitation);
     if (!approved &&
@@ -401,6 +417,7 @@ try
     if (quickBackground) quickVisibility.Apply(quickCommand);
     var restartExecutable = await DesktopWindow.ShowAsync(localUrl + "/owner",
         transferUrl: transferUrl, startHidden: quickBackground, inbox: store,
+        browserCertificate: browserCertificate, browserTls: browserTls, browserTlsError: browserTlsError,
         receiveFolder: inbox, folderPreference: folderPreference,
         quickShare: app.Services.GetRequiredService<QuickShareReceiver>(), prepareTaskbarLauncher: port == 5180,
         initialSendFile: sendFile, registerFileSender: quickVisibility.RegisterFileSender,

@@ -9,7 +9,7 @@ internal sealed class DesktopWindow : Form
     private Action<string?, bool>? selectSendFile;
 
     public DesktopWindow(string url, string? startupError, string? transferUrl, Inbox? inbox, QuickShareReceiver? quickShare, string? taskbarShortcut,
-        string? receiveFolder, string? folderPreference, string? initialSendFile)
+        string? receiveFolder, string? folderPreference, string? initialSendFile, BrowserCertificate? browserCertificate, bool browserTls, string? browserTlsError)
     {
         Text = "OpenDrop Windows";
         var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -109,6 +109,8 @@ internal sealed class DesktopWindow : Form
             webView.CoreWebView2.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new
             {
                 version, receiveFolder, canChooseFolder = folderPreference is not null,
+                browserTls, browserTlsError, browserTlsAvailable = browserCertificate is not null,
+                browserTlsEnabled = browserCertificate?.Enabled == true,
                 hasTaskbarStarter = taskbarShortcut is not null,
                 checking, installing, canInstall = package is not null, updateMessage
             }));
@@ -231,6 +233,32 @@ internal sealed class DesktopWindow : Form
                         case "explorer-send-clear":
                             pendingSendFile = null;
                             SendFileSelection(false);
+                            return;
+                        case "settings-browser-https":
+                            if (browserCertificate is null) return;
+                            try
+                            {
+                                if (browserCertificate.Enabled)
+                                    browserCertificate.Disable();
+                                else
+                                {
+                                    browserCertificate.Enable();
+                                    System.Diagnostics.Process.Start("explorer.exe", browserCertificate.Folder);
+                                }
+                                SendSettings();
+                            }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                or System.Security.Cryptography.CryptographicException or System.ComponentModel.Win32Exception
+                                or ArgumentException)
+                            {
+                                SendSettings();
+                                Notify("Die Einrichtung konnte nicht vollständig abgeschlossen werden: " + error.Message);
+                            }
+                            return;
+                        case "settings-browser-certificates":
+                            if (browserCertificate is not null && Directory.Exists(browserCertificate.Folder))
+                                try { System.Diagnostics.Process.Start("explorer.exe", browserCertificate.Folder); }
+                                catch (System.ComponentModel.Win32Exception) { Notify("Der Zertifikatsordner konnte nicht geöffnet werden."); }
                             return;
                         case "settings-folder":
                             ChooseReceiveFolder();
@@ -377,7 +405,8 @@ internal sealed class DesktopWindow : Form
 
     public static Task<string?> ShowAsync(string url, string? startupError = null,
         string? transferUrl = null, bool startHidden = false, Action<Func<bool>>? registerWindow = null, Inbox? inbox = null, QuickShareReceiver? quickShare = null, bool prepareTaskbarLauncher = false, string? receiveFolder = null, string? folderPreference = null,
-        string? initialSendFile = null, Action<Func<string, bool>>? registerFileSender = null)
+        string? initialSendFile = null, Action<Func<string, bool>>? registerFileSender = null,
+        BrowserCertificate? browserCertificate = null, bool browserTls = false, string? browserTlsError = null)
     {
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -388,7 +417,8 @@ internal sealed class DesktopWindow : Form
                 var taskbarShortcut = prepareTaskbarLauncher ? TaskbarLauncher.Prepare(Application.ExecutablePath) : null;
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
-                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut, receiveFolder, folderPreference, initialSendFile);
+                using var window = new DesktopWindow(url, startupError, transferUrl, inbox, quickShare, taskbarShortcut, receiveFolder, folderPreference, initialSendFile,
+                    browserCertificate, browserTls, browserTlsError);
                 if (registerWindow is not null)
                 {
                     _ = window.Handle;

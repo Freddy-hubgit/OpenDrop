@@ -18,13 +18,14 @@ async function refresh() {
     if (sequence !== refreshSequence) return;
     const expired = Date.parse(data.expiresAt) <= Date.now();
     invite.href = data.invitation;
-    invite.hidden = qr.hidden = expired;
+    const canScan = !expired && (!data.browserTls || data.visible);
+    invite.hidden = qr.hidden = !canScan;
     const copy = document.querySelector('#copy-invite');
     copy.hidden = expired || !data.windowsInvitation;
     copy.dataset.invitation = data.windowsInvitation ?? '';
-    copy.textContent = data.appOnlyTls ? 'Windows-Einladung kopieren' : 'Einladungslink kopieren';
+    copy.textContent = data.appOnlyTls || data.browserTls ? 'Windows-Einladung kopieren' : 'Einladungslink kopieren';
     const qrUrl = '/owner/qr.png?v=' + encodeURIComponent(data.generation);
-    if (!expired && qr.getAttribute('src') !== qrUrl) qr.src = qrUrl;
+    if (canScan && qr.getAttribute('src') !== qrUrl) qr.src = qrUrl;
     if (window.chrome?.webview) {
       invite.removeAttribute('target');
       invite.textContent = 'Einladung hier öffnen';
@@ -38,7 +39,9 @@ async function refresh() {
         ? (data.appOnlyTls
             ? 'Für Windows-Übertragungen die WLAN-Sichtbarkeit einschalten und die Windows-Einladung kopieren. Gültig bis ' + expiry + '.'
             : 'Nur auf diesem PC erreichbar. Einladung gültig bis ' + expiry + '.')
-        : 'Im gleichen WLAN scannen. Einladung gültig bis ' + expiry + '.';
+        : data.browserTls && !data.visible
+          ? 'Aktiviere unter „Geräte in der Nähe“ die WLAN-Sichtbarkeit, bevor du mit dem Handy scannst.'
+          : 'Im gleichen WLAN scannen. Einladung gültig bis ' + expiry + '.';
 
     document.querySelector('#folder').textContent = data.inbox;
     document.querySelector('#history-save-warning').hidden = !data.historySaveFailed;

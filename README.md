@@ -72,6 +72,10 @@ python .\tests\smoke.py 5181
 
 ## Android und iOS im WLAN
 
+In der Windows-App erzeugt **Einstellungen → Handy-Browser im WLAN → Lokales HTTPS einrichten** das öffentliche Stammzertifikat für Android und ein Profil für das iPhone. Installiere auf Android die Datei `OpenDrop-Stammzertifikat.cer` als CA-Zertifikat. Installiere auf dem iPhone `OpenDrop-iPhone.mobileconfig` und aktiviere unter **Allgemein → Info → Zertifikatsvertrauenseinstellungen** das volle Vertrauen. Der private Schlüssel bleibt im Windows-Benutzerkonto.
+
+Beende OpenDrop vollständig, starte es im WLAN neu und aktiviere **Im WLAN sichtbar**. Der QR-Code unter **Empfangen** führt dann zur HTTPS-Uploadseite. Beim Wechsel der WLAN-IP erzeugt OpenDrop beim Neustart ein neues Serverzertifikat aus derselben lokalen Zertifizierungsstelle.
+
 Der lokale Test verwendet HTTP über die Loopback-Adresse. Für mobile Geräte aktiviert OpenDrop einen separaten HTTPS-Listener an der angegebenen privaten IPv4-Adresse. Die Empfangsseite bleibt über Loopback erreichbar.
 
 1. Ermittle mit `ipconfig` die WLAN-IPv4-Adresse des PCs. Beide Geräte müssen sich gegenseitig im Netz erreichen können.
