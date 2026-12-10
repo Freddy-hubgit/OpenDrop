@@ -211,7 +211,7 @@ internal sealed class DesktopWindow : Form
                             var upload = System.Text.Json.JsonSerializer.Deserialize<SentUpload>(value[12..],
                                 System.Text.Json.JsonSerializerOptions.Web);
                             if (upload is { Name: { } name, Bytes: >= 0 and <= 100L * 1024 * 1024 } && Inbox.IsValidName(name))
-                                inbox?.RecordOutgoing(name, upload.Bytes);
+                                inbox?.RecordOutgoing(name, upload.Bytes, TransferMethod.Lan);
                         }
                         catch (System.Text.Json.JsonException) { }
                         return;

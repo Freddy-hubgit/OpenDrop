@@ -226,6 +226,11 @@ app.MapPost("/owner/online/session", (Func<HttpContext, Task<IResult>>)(context 
     ? onlineTransfer.CreateAsync(context.RequestAborted)
     : Task.FromResult(Results.NotFound())));
 
+app.MapPost("/owner/online/receipt", (HttpContext context, OnlineReceipt receipt) =>
+    !IsOwnerAction(context) ? Results.NotFound() :
+        store.RecordOnline(receipt.SessionId, receipt.Name, receipt.Bytes, receipt.IsOutgoing)
+            ? Results.NoContent() : Results.BadRequest());
+
 app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))
     : Results.NotFound());
@@ -368,7 +373,7 @@ app.MapPost("/api/upload", async (HttpContext context) =>
     deadline.CancelAfter(TimeSpan.FromMinutes(5));
     try
     {
-        var receipt = await store.SaveAsync(names[0]!, request.Body, maxUploadBytes, deadline.Token, sender);
+        var receipt = await store.SaveAsync(names[0]!, request.Body, maxUploadBytes, deadline.Token, sender, approved ? TransferMethod.Lan : TransferMethod.Browser);
         app.Logger.LogInformation("Empfangen {Id}, {Bytes} Byte", receipt.Id, receipt.Bytes);
         return Results.Json(receipt, statusCode: 201);
     }
@@ -476,6 +481,7 @@ static bool IsOwner(HttpContext context) =>
     context.Connection.RemoteIpAddress is { } remote &&
     IPAddress.IsLoopback(remote);
 
+internal sealed record OnlineReceipt(string SessionId, string Name, long Bytes, bool IsOutgoing);
 internal sealed record QuickTile(bool Enabled);
 internal sealed record QuickMode(string Mode);
 internal sealed record Invitation(string Url, string DesktopUrl, byte[] TokenBytes,

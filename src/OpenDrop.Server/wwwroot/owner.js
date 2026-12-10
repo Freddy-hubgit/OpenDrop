@@ -59,10 +59,13 @@ async function refresh() {
         const party = peer
           ? (receipt.isOutgoing ? 'An ' : 'Von ') + peer
           : (receipt.isOutgoing ? 'Empfänger unbekannt' : 'Absender unbekannt');
-        details.textContent = [direction, new Date(receipt.receivedAt).toLocaleString('de-DE'),
+        const method = ({
+          Browser: 'Browser-Upload', Lan: 'OpenDrop im WLAN', QuickShare: 'Quick Share', Online: 'Online-Transfer'
+        })[receipt.method] ?? 'Übertragungsart nicht erfasst';
+        details.textContent = [direction, method, new Date(receipt.receivedAt).toLocaleString('de-DE'),
           party, receipt.bytes.toLocaleString('de-DE') + ' Byte'].join(' · ');
         item.append(title, details);
-        if (!receipt.isOutgoing && window.chrome?.webview) {
+        if (!receipt.isOutgoing && receipt.storedName && window.chrome?.webview) {
           const explorer = document.createElement('button');
           explorer.type = 'button';
           explorer.textContent = 'Im Explorer anzeigen';

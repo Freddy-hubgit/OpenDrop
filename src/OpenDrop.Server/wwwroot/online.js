@@ -10,6 +10,23 @@ let pollTimer;
 let sending = false;
 let downloaded = false;
 let confirming = false;
+let receivedFile;
+const pendingHistory = new Map();
+
+async function recordHistory(isOutgoing, file) {
+  if (!onDesktop) return;
+  pendingHistory.set(isOutgoing, file);
+  try {
+    const response = await fetch('/owner/online/receipt', {
+      method: 'POST', keepalive: true,
+      headers: { 'X-OpenDrop-UI': 'nearby', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, name: file.name, bytes: file.bytes, isOutgoing })
+    });
+    if (response.ok || response.status === 400) pendingHistory.delete(isOutgoing);
+  } catch {
+    // A temporary local connection failure is retried in the next status poll.
+  }
+}
 
 function bytes(hex) {
   return Uint8Array.from(hex.match(/../g), pair => parseInt(pair, 16));
@@ -43,6 +60,7 @@ function request(path, method = 'GET', body) {
 async function poll() {
   clearTimeout(pollTimer);
   if (!session) return;
+  for (const [direction, file] of pendingHistory) void recordHistory(direction, file);
   if (Date.now() >= session.expiresAt) {
     get('status').textContent = 'Die Einladung ist abgelaufen.';
     get('send-button').disabled = true;
@@ -102,6 +120,7 @@ get('send').addEventListener('submit', async event => {
     const response = await request('outgoing', 'PUT', envelope);
     if (!response.ok) throw new Error();
     get('send-status').textContent = 'Gesendet. Warte auf den Empfänger.';
+    await recordHistory(true, { name: file.name, bytes: file.size });
   } catch {
     get('send-status').textContent = 'Der Upload konnte nicht bestätigt werden.';
   } finally {
@@ -129,7 +148,9 @@ get('receive').addEventListener('click', async () => {
       .replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').trim();
     const save = get('save');
     save.download = filename && filename !== '.' && filename !== '..' ? filename : 'OpenDrop-Datei';
-    save.href = URL.createObjectURL(new Blob([clear.slice(2 + length)], { type: 'application/octet-stream' }));
+    const payload = clear.slice(2 + length);
+    save.href = URL.createObjectURL(new Blob([payload], { type: 'application/octet-stream' }));
+    receivedFile = { name: save.download, bytes: payload.byteLength };
     save.hidden = false;
     get('receive-status').textContent = 'Datei geprüft. Beim Speichern wird die Online-Kopie gelöscht.';
   } catch {
@@ -142,6 +163,7 @@ get('receive').addEventListener('click', async () => {
 get('save').addEventListener('click', async () => {
   if (confirming) return;
   confirming = true;
+  if (receivedFile) void recordHistory(false, receivedFile);
   try {
     const response = await request('incoming', 'DELETE');
     if (!response.ok && response.status !== 410) throw new Error();

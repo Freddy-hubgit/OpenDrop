@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 internal sealed class Inbox
 {
@@ -39,14 +40,28 @@ internal sealed class Inbox
     public void RecordQuickShare(string name, long bytes, string? sender)
     {
         if (!IsValidName(name) || !File.Exists(Path.Combine(folder, name))) return;
-        AddReceipt(new(Guid.NewGuid().ToString("N"), name, name, bytes, DateTimeOffset.UtcNow, sender));
+        AddReceipt(new(Guid.NewGuid().ToString("N"), name, name, bytes, DateTimeOffset.UtcNow, sender,
+            Method: TransferMethod.QuickShare));
     }
 
-    public void RecordOutgoing(string name, long bytes, string? recipient = null)
+    public void RecordOutgoing(string name, long bytes, TransferMethod method, string? recipient = null)
     {
         if (!IsValidNameForStorage(name) || name.Length > 255 || name.Any(char.IsControl) || bytes < 0) return;
         AddReceipt(new(Guid.NewGuid().ToString("N"), name, null, bytes, DateTimeOffset.UtcNow,
-            IsOutgoing: true, Recipient: recipient));
+            IsOutgoing: true, Recipient: recipient, Method: method));
+    }
+
+    public bool RecordOnline(string sessionId, string name, long bytes, bool isOutgoing)
+    {
+        if (!Guid.TryParseExact(sessionId, "N", out var session) || !IsValidNameForStorage(name) ||
+            name.Length > 255 || name.Any(char.IsControl) || bytes is < 0 or > 16L * 1024 * 1024)
+            return false;
+
+        var transfer = Encoding.ASCII.GetBytes($"online/{session:N}/{(isOutgoing ? "sent" : "received")}");
+        var id = Convert.ToHexStringLower(SHA256.HashData(transfer).AsSpan(0, 16));
+        AddReceipt(new(id, name, null, bytes, DateTimeOffset.UtcNow,
+            IsOutgoing: isOutgoing, Method: TransferMethod.Online));
+        return true;
     }
 
     public string? GetReceiptPath(string id)
@@ -68,7 +83,18 @@ internal sealed class Inbox
             using var stream = File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return (JsonSerializer.Deserialize<Receipt[]>(stream) ?? [])
                 .Where(receipt => receipt is not null && Guid.TryParseExact(receipt.Id, "N", out _) &&
-                    (receipt.IsOutgoing ? IsValidNameForStorage(receipt.Name) : IsValidNameForStorage(receipt.StoredName)))
+                    (receipt.IsOutgoing || receipt.Method == TransferMethod.Online
+                        ? IsValidNameForStorage(receipt.Name) : IsValidNameForStorage(receipt.StoredName)))
+                .Select(receipt => receipt.Method != TransferMethod.Unknown ? receipt : receipt with
+                {
+                    Method = receipt switch
+                    {
+                        { IsOutgoing: false, StoredName: { } stored } when stored == receipt.Name => TransferMethod.QuickShare,
+                        { IsOutgoing: true, Recipient: { Length: > 0 } } => TransferMethod.QuickShare,
+                        { IsOutgoing: false, Sender: { Length: > 0 } } => TransferMethod.Lan,
+                        _ => TransferMethod.Unknown
+                    }
+                })
                 .TakeLast(HistoryLimit).ToArray();
         }
         catch (FileNotFoundException) { return []; }
@@ -79,6 +105,7 @@ internal sealed class Inbox
     {
         lock (gate)
         {
+            if (receipts.Any(item => item.Id == receipt.Id)) return;
             receipts = [.. receipts.TakeLast(HistoryLimit - 1), receipt];
             var temporary = historyPath + $".{Guid.NewGuid():N}.part";
             try
@@ -127,7 +154,7 @@ internal sealed class Inbox
         name is not "." and not ".." && !name.EndsWith('.') && !name.EndsWith(' ') &&
         !name.Any(character => char.IsControl(character) || "<>:\"/\\|?*".Contains(character));
 
-    public async Task<Receipt> SaveAsync(string name, Stream input, long limit, CancellationToken cancellation, string? sender = null)
+    public async Task<Receipt> SaveAsync(string name, Stream input, long limit, CancellationToken cancellation, string? sender = null, TransferMethod method = TransferMethod.Browser)
     {
         Directory.CreateDirectory(folder);
         var id = Guid.NewGuid().ToString("N");
@@ -155,7 +182,7 @@ internal sealed class Inbox
 
             cancellation.ThrowIfCancellationRequested();
             File.Move(temporaryPath, finalPath);
-            var receipt = new Receipt(id, name, storedName, total, DateTimeOffset.UtcNow, sender);
+            var receipt = new Receipt(id, name, storedName, total, DateTimeOffset.UtcNow, sender, Method: method);
             AddReceipt(receipt);
             return receipt;
         }
@@ -167,5 +194,8 @@ internal sealed class Inbox
 }
 
 internal sealed record Receipt(string Id, string Name, string? StoredName, long Bytes, DateTimeOffset ReceivedAt,
-    string? Sender = null, bool IsOutgoing = false, string? Recipient = null);
+    string? Sender = null, bool IsOutgoing = false, string? Recipient = null, TransferMethod Method = TransferMethod.Unknown);
+
+[JsonConverter(typeof(JsonStringEnumConverter<TransferMethod>))]
+internal enum TransferMethod { Unknown, Browser, Lan, QuickShare, Online }
 internal sealed class UploadTooLargeException : Exception { }

@@ -131,7 +131,7 @@ internal sealed class QuickShareReceiver(
                         {
                             if (update is { State: "sent", FileName: { } name, Bytes: { } bytes } &&
                                 sending.State is "connecting" or "pin")
-                                store.RecordOutgoing(name, bytes, update.Recipient);
+                                store.RecordOutgoing(name, bytes, TransferMethod.QuickShare, update.Recipient);
                             sending = new(update.State, update.Pin);
                         }
                         else sending = new("failed", null);
