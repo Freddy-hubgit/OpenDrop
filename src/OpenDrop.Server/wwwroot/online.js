@@ -17,13 +17,14 @@ function bytes(hex) {
 
 async function start({ relay, id, token, secret, expiresAt }, role) {
   const endpoint = new URL(relay);
-  if (endpoint.protocol !== 'https:' || endpoint.origin !== endpoint.href.slice(0, -1) ||
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      !['/', '/functions/v1/opendrop-relay'].includes(endpoint.pathname) ||
       !/^[a-f0-9]{32}$/.test(id ?? '') || !tokenPattern.test(token ?? '') ||
       !tokenPattern.test(secret ?? '') || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
     throw new Error('Ungültige oder abgelaufene Einladung.');
   }
   key = await crypto.subtle.importKey('raw', bytes(secret), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  session = { origin: endpoint.origin, id, token, role, expiresAt };
+  session = { baseUrl: endpoint.href.replace(/\/$/, ''), id, token, role, expiresAt };
   get('status').textContent = 'Einladung gültig bis ' + new Date(expiresAt).toLocaleTimeString('de-DE', {
     hour: '2-digit', minute: '2-digit'
   }) + '.';
@@ -34,7 +35,7 @@ async function start({ relay, id, token, secret, expiresAt }, role) {
 function request(path, method = 'GET', body) {
   const headers = { Authorization: 'Bearer ' + session.token };
   if (body) headers['Content-Type'] = 'application/octet-stream';
-  return fetch(session.origin + '/sessions/' + session.id + '/' + path, {
+  return fetch(session.baseUrl + '/sessions/' + session.id + '/' + path, {
     method, headers, body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(60000)
   });
 }
@@ -54,6 +55,7 @@ async function poll() {
     const status = await response.json();
     get('send-button').disabled = sending || status.outgoing !== 'empty';
     if (status.outgoing === 'ready') get('send-status').textContent = 'Gesendet. Warte auf den Empfänger.';
+    if (status.outgoing === 'failed') get('send-status').textContent = 'Der Upload ist fehlgeschlagen. Erstelle eine neue Einladung.';
     if (status.outgoing === 'received') get('send-status').textContent = 'Empfang bestätigt. Online-Kopie gelöscht.';
     if (!downloaded) {
       get('receive').disabled = status.incoming !== 'ready';

@@ -18,25 +18,55 @@ internal sealed partial class OnlineTransfer
     {
         var url = settings["RelayUrl"];
         var key = settings["RelayAdminKey"];
+#if OPENDROP_DESKTOP
+        if (url is null && key is null)
+        {
+            var config = ReadLocalConfiguration();
+            url = config?.Url;
+            key = config?.AdminKey;
+        }
+#endif
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
-            uri.AbsolutePath == "/" && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
+            uri.AbsolutePath is "/" or "/functions/v1/opendrop-relay" && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
             uri.UserInfo.Length == 0 && key is not null && Token().IsMatch(key))
         {
             Origin = uri.GetLeftPart(UriPartial.Authority);
+            BaseUrl = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
             adminKey = key;
         }
     }
 
     public string? Origin { get; }
+    private string? BaseUrl { get; }
+
+#if OPENDROP_DESKTOP
+    private static LocalConfiguration? ReadLocalConfiguration()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenDropWindows", "online-relay.dpapi");
+        try
+        {
+            var clear = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+            try { return JsonSerializer.Deserialize<LocalConfiguration>(clear, JsonSerializerOptions.Web); }
+            finally { CryptographicOperations.ZeroMemory(clear); }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record LocalConfiguration(string Url, string AdminKey);
+#endif
 
     public async Task<IResult> CreateAsync(CancellationToken cancellation)
     {
-        if (Origin is null)
+        if (BaseUrl is null)
             return Results.Problem("Der Online-Dienst wurde für diese OpenDrop-Installation noch nicht eingerichtet.", statusCode: 503);
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, Origin + "/sessions");
+            using var request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/sessions");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminKey);
             using var response = await Client.SendAsync(request, cancellation);
             if (!response.IsSuccessStatusCode)
@@ -50,10 +80,10 @@ internal sealed partial class OnlineTransfer
                 return Results.Problem("Der Online-Dienst hat eine ungültige Einladung geliefert.", statusCode: 502);
 
             var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            var url = $"{PhonePage}#relay={Uri.EscapeDataString(Origin)}&id={session.Id}" +
+            var url = $"{PhonePage}#relay={Uri.EscapeDataString(BaseUrl)}&id={session.Id}" +
                 $"&token={session.Phone}&secret={secret}&expiresAt={session.ExpiresAt}";
             var qr = PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 6);
-            return Results.Ok(new { relay = Origin, id = session.Id, token = session.Desktop, secret,
+            return Results.Ok(new { relay = BaseUrl, id = session.Id, token = session.Desktop, secret,
                 expiresAt = session.ExpiresAt, qr = Convert.ToBase64String(qr) });
         }
         catch (Exception error) when (error is HttpRequestException or JsonException ||

@@ -4,3 +4,4 @@
 *.pfx
 *.p12
 /test-inbox-*/
+/supabase/.temp/

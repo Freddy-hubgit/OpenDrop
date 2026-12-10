@@ -222,9 +222,9 @@ app.MapPost("/owner/invitation/renew", (HttpContext context) =>
     Volatile.Write(ref activeInvitation, CreateInvitation());
     return Results.NoContent();
 });
-app.MapPost("/owner/online/session", (HttpContext context) => IsOwnerAction(context)
+app.MapPost("/owner/online/session", (Func<HttpContext, Task<IResult>>)(context => IsOwnerAction(context)
     ? onlineTransfer.CreateAsync(context.RequestAborted)
-    : Task.FromResult(Results.NotFound()));
+    : Task.FromResult(Results.NotFound())));
 
 app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))

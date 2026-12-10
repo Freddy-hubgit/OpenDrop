@@ -1,0 +1,2 @@
+[functions.opendrop-relay]
+verify_jwt = false

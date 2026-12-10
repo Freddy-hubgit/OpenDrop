@@ -172,7 +172,15 @@ Unter **Geräte in der Nähe → Online-Transfer per QR-Code** verbindet sich ei
 
 Eine Einladung ist 30 Minuten gültig und erlaubt eine Datei bis 16 MiB pro Richtung. Der Browser verschlüsselt Dateiname und Datei mit AES-GCM. Der Schlüssel steckt nur im QR-Code und verbleibt nach dem Scannen im Browser-Tab. Lass die Seite bis zum Abschluss offen. Der Empfänger ruft die Datei ab und klickt auf **Datei speichern**. Daraufhin löscht der Dienst die Online-Kopie. Das Ablaufdatum begrenzt die Verfügbarkeit; übrig gebliebene Dateien werden über einen geplanten Löschauftrag entfernt.
 
-### Privaten Dienst bereitstellen
+### Supabase als privater Speicher
+
+Der Supabase-Dienst liegt unter `supabase/functions/opendrop-relay`. Seine Sitzungstabelle wird durch die Migration unter `supabase/migrations` angelegt. Der private Bucket `opendrop-private-transfers` akzeptiert ausschließlich `application/octet-stream` bis 16781312 Byte. Für die Dateien und die Sitzungstabelle werden keine öffentlichen Zugriffsrichtlinien benötigt.
+
+Die Edge Function verwendet `OPENDROP_ADMIN_KEY` zum Erstellen von Sitzungen und `OPENDROP_CLEANUP_KEY` für die automatische Bereinigung. Beide Schlüssel bestehen jeweils aus 32 zufälligen Bytes in Kleinbuchstaben-Hexdarstellung. Der Cron-Job ruft `/cleanup` mit dem separaten Bereinigungsschlüssel aus Supabase Vault auf. Die App akzeptiert die Edge-Function-URL `https://<projekt>.supabase.co/functions/v1/opendrop-relay` als Relay-URL.
+
+Für die Windows-App kann die Relay-Konfiguration alternativ in `%LOCALAPPDATA%\OpenDropWindows\online-relay.dpapi` liegen. Die Datei enthält ein mit Windows DPAPI (CurrentUser) geschütztes UTF-8-JSON-Objekt mit `url` und `adminKey`. Die Konfiguration bleibt damit beim Update erhalten. Wenn beide Umgebungsvariablen gesetzt sind, haben sie Vorrang.
+
+### Cloudflare R2 als Alternative
 
 Die Handyseite wird durch `.github/workflows/pages.yml` aus den drei `online.*`-Dateien veröffentlicht. Wenn GitHub Pages in einem Fork eingerichtet wird, müssen Handy-URL und erlaubte Web-Origin in `OnlineTransfer.cs` und `relay/wrangler.jsonc` zum Fork passen.
 
