@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https:; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>OpenDrop · Online-Transfer</title>
+  <link rel="stylesheet" href="./online.css">
+  <script type="module" src="./online.js"></script>
+</head>
+<body>
+  <main>
+    <a id="back" href="/owner" hidden>Zurück zu OpenDrop</a>
+    <h1>Online-Transfer</h1>
+    <p id="status" role="status">Einladung wird geprüft …</p>
+
+    <section id="create" hidden>
+      <p>Die Verbindung gilt 30 Minuten. Übertrage pro Richtung eine Datei bis 16 MiB.</p>
+      <button id="new-session" type="button">Handy per QR-Code verbinden</button>
+    </section>
+    <section id="invite" hidden>
+      <h2>Am Handy scannen</h2>
+      <img id="qr" alt="QR-Code zur OpenDrop-Einladung" width="260" height="260">
+    </section>
+    <section id="transfer" hidden>
+      <h2>Datei senden</h2>
+      <form id="send">
+        <label for="file">Datei bis 16 MiB</label>
+        <input id="file" type="file" required>
+        <button id="send-button" type="submit">Verschlüsselt senden</button>
+      </form>
+      <p id="send-status" role="status"></p>
+      <h2>Datei empfangen</h2>
+      <button id="receive" type="button" disabled>Datei abrufen</button>
+      <a id="save" hidden download>Datei speichern</a>
+      <p id="receive-status" role="status">Warte auf eine Datei …</p>
+    </section>
+  </main>
+</body>
+</html>

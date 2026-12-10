@@ -1,0 +1,35 @@
+name: OpenDrop phone site
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - src/OpenDrop.Server/wwwroot/online.*
+      - .github/workflows/pages.yml
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: opendrop-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Prepare phone site
+        run: |
+          mkdir -p site
+          cp src/OpenDrop.Server/wwwroot/online.html site/index.html
+          cp src/OpenDrop.Server/wwwroot/online.css src/OpenDrop.Server/wwwroot/online.js site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Publish site
+        uses: actions/deploy-pages@v4
+        id: deploy

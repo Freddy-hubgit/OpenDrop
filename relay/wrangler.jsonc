@@ -1,0 +1,14 @@
+{
+  "name": "opendrop-relay",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-10",
+  "vars": {
+    "PAGES_ORIGIN": "https://freddy-hubgit.github.io",
+    "DESKTOP_ORIGIN": "http://127.0.0.1:5180"
+  },
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "opendrop-private-transfers" }],
+  "durable_objects": {
+    "bindings": [{ "name": "SESSIONS", "class_name": "TransferSession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TransferSession"] }]
+}

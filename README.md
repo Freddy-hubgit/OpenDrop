@@ -164,3 +164,39 @@ Die Schaltfläche **WLAN-Adapter prüfen** auf der Empfangsseite listet die von 
 - Als Nächstes erhält `src/OpenDrop.Desktop` die WinUI-3-Oberfläche für Serverstart, Einladungen und Empfangsstatus. Dafür kommen die [WinUI-3-Entwicklungswerkzeuge](https://learn.microsoft.com/en-us/windows/apps/winui/winui3/create-your-first-winui3-app) hinzu.
 - Danach folgen ein Test mit Android und iOS und eine Sendefunktion vom PC zum Mobilgerät.
 - Ein separates AWDL/AirDrop-Modul setzt einen Machbarkeitsnachweis für den Realtek-Adapter unter Windows und Zugang zu einem physischen iPhone voraus. Die Unterstützung des originalen AirDrop-Menüs ist offen.
+
+
+## Online-Transfer per QR-Code
+
+Unter **Geräte in der Nähe → Online-Transfer per QR-Code** verbindet sich ein Handy mit der Windows-App. Die Handyseite wird von GitHub Pages geladen. Beide Geräte brauchen Internet. Die vorhandene OpenDrop-Gerätesuche im WLAN wird dabei weiter lokal ausgeführt.
+
+Eine Einladung ist 30 Minuten gültig und erlaubt eine Datei bis 16 MiB pro Richtung. Der Browser verschlüsselt Dateiname und Datei mit AES-GCM. Der Schlüssel steckt nur im QR-Code und verbleibt nach dem Scannen im Browser-Tab. Lass die Seite bis zum Abschluss offen. Der Empfänger ruft die Datei ab und klickt auf **Datei speichern**. Daraufhin löscht der Dienst die Online-Kopie. Das Ablaufdatum begrenzt die Verfügbarkeit; übrig gebliebene Dateien werden über einen geplanten Löschauftrag entfernt.
+
+### Privaten Dienst bereitstellen
+
+Die Handyseite wird durch `.github/workflows/pages.yml` aus den drei `online.*`-Dateien veröffentlicht. Wenn GitHub Pages in einem Fork eingerichtet wird, müssen Handy-URL und erlaubte Web-Origin in `OnlineTransfer.cs` und `relay/wrangler.jsonc` zum Fork passen.
+
+Melde dich in einem Cloudflare-Konto mit aktiviertem R2 an. Lege den Bucket `opendrop-private-transfers` privat an und stelle den Worker aus `relay` bereit. Öffentliche Bucket-URLs bleiben deaktiviert. Richte zusätzlich eine R2-Lebenszyklusregel zum Löschen nach einem Tag als Rückfall ein.
+
+```powershell
+Set-Location relay
+npx wrangler login
+npx wrangler r2 bucket create opendrop-private-transfers
+npx wrangler deploy
+npx wrangler secret put ADMIN_KEY
+```
+
+Der Dienst akzeptiert als `ADMIN_KEY` genau 64 hexadezimale Kleinbuchstaben/Ziffern aus 32 zufälligen Bytes. Den Schlüssel einmal erzeugen, im eigenen Passwortmanager sichern und beim letzten Befehl verdeckt einfügen. Der Windows-App gibst du denselben Schlüssel beim Start mit. Verwende die tatsächlich veröffentlichte Worker-Adresse und beende eine eventuell laufende OpenDrop-Instanz vor dem Start vollständig.
+
+```powershell
+$env:OpenDrop__RelayUrl = 'https://opendrop-relay.<konto>.workers.dev'
+$relaySecret = Read-Host 'OpenDrop-Schlüssel' -AsSecureString
+$env:OpenDrop__RelayAdminKey = [Net.NetworkCredential]::new('', $relaySecret).Password
+try {
+    Start-Process -FilePath 'C:\Pfad\zu\OpenDrop.Windows.exe'
+} finally {
+    Remove-Item Env:OpenDrop__RelayAdminKey,Env:OpenDrop__RelayUrl -ErrorAction SilentlyContinue
+}
+```
+
+Im Worker ist für die Windows-App standardmäßig Port 5180 freigegeben. Bei einem anderen Port muss `DESKTOP_ORIGIN` in der Worker-Konfiguration angepasst werden.

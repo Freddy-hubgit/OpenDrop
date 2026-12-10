@@ -47,6 +47,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = AppContext.BaseDirectory
 });
 var settings = builder.Configuration.GetSection("OpenDrop");
+var onlineTransfer = new OnlineTransfer(settings);
 var port = settings.GetValue("Port", 5180);
 if (port is < 1024 or > 65535)
     throw new InvalidOperationException("OpenDrop:Port muss zwischen 1024 und 65535 liegen.");
@@ -183,9 +184,17 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    var onlinePage = context.Request.Path == "/online.html";
+    if (onlinePage && !IsOwner(context))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    var onlineImageSource = onlinePage ? " data:" : "";
+    var onlineConnectSource = onlinePage && onlineTransfer.Origin is { } origin ? " " + origin : "";
     context.Response.Headers["Content-Security-Policy"] =
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+        $"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'{onlineImageSource}; " +
+        $"connect-src 'self'{onlineConnectSource}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     await next(context);
 });
 
@@ -213,6 +222,10 @@ app.MapPost("/owner/invitation/renew", (HttpContext context) =>
     Volatile.Write(ref activeInvitation, CreateInvitation());
     return Results.NoContent();
 });
+app.MapPost("/owner/online/session", (HttpContext context) => IsOwnerAction(context)
+    ? onlineTransfer.CreateAsync(context.RequestAborted)
+    : Task.FromResult(Results.NotFound()));
+
 app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))
     : Results.NotFound());
