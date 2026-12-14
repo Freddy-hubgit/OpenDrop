@@ -304,10 +304,28 @@ async function fetchPeers(options) {
   } catch {
     // The local transfer controls remain usable if this status is unavailable.
   }
+  return fetchOpenDropPeers(options);
+}
+
+async function fetchOpenDropPeers(options) {
   const response = await fetch('/owner/nearby', options);
   if (!response.ok) throw new Error();
   return response.json();
 }
+
+const openDropRefresh = document.querySelector('#opendrop-refresh');
+openDropRefresh.addEventListener('click', async () => {
+  openDropRefresh.disabled = true;
+  const current = ++generation;
+  try {
+    const data = await fetchOpenDropPeers({ cache: 'no-store' });
+    if (!updating && current === generation) draw(data);
+  } catch {
+    if (current === generation) discoveryStatus.textContent = 'Die OpenDrop-Liste konnte nicht aktualisiert werden.';
+  } finally {
+    openDropRefresh.disabled = false;
+  }
+});
 
 async function pollNearby() {
   if (!updating) {

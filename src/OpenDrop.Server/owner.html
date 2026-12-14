@@ -52,8 +52,26 @@
       </section>
       <section id="devices-view" aria-labelledby="nearby-heading" hidden>
         <h1 id="nearby-heading" tabindex="-1">Geräte in der Nähe</h1>
-        <div class="card">
-          <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
+        <section class="card nearby-card" aria-labelledby="opendrop-nearby-heading">
+          <h2 id="opendrop-nearby-heading">OpenDrop-Geräte</h2>
+          <div class="actions">
+            <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
+            <button id="opendrop-refresh" type="button">OpenDrop-Liste aktualisieren</button>
+          </div>
+          <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
+          <ul id="nearby-devices"></ul>
+          <form id="connect-peer" hidden>
+            <label for="peer-invite">Einladung von <span id="peer-name"></span></label>
+            <input id="peer-invite" type="url" required placeholder="HTTPS-Einladungslink">
+            <button>Verbinden</button>
+            <p id="connect-status" role="status"></p>
+          </form>
+          <div class="actions">
+            <a href="/online.html">Online-Transfer per QR-Code</a>
+          </div>
+        </section>
+        <section class="card folder-card nearby-card" aria-labelledby="quick-share-nearby-heading">
+          <h2 id="quick-share-nearby-heading">Quick-Share-Geräte</h2>
           <div class="actions">
             <button id="quick-share-toggle" type="button" aria-pressed="false" disabled hidden>Quick Share</button>
           </div>
@@ -64,18 +82,17 @@
             <button type="button" id="explorer-send-clear">Dateiauswahl aufheben</button>
           </div>
           <div id="quick-share-send" hidden>
-            <h2>Mit Quick Share senden</h2>
             <div id="quick-share-transfer" hidden>
               <p id="quick-share-send-pin" hidden><span>PIN</span> <strong></strong></p>
               <p id="quick-share-send-state" role="status"></p>
             </div>
-            <button type="button" id="quick-share-refresh" disabled>Geräte aktualisieren</button>
+            <button type="button" id="quick-share-refresh" disabled>Quick-Share-Liste aktualisieren</button>
             <aside id="quick-share-hint" aria-labelledby="quick-share-hint-heading" hidden>
               <h3 id="quick-share-hint-heading">So findest du dein Handy</h3>
               <ol>
                 <li>Verbinde Laptop und Handy mit demselben WLAN.</li>
                 <li>Öffne am entsperrten Handy <strong>Quick Share → Empfangen</strong> und lass die Seite geöffnet.</li>
-                <li>Klicke hier auf <strong>Geräte aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
+                <li>Klicke hier auf <strong>Quick-Share-Liste aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
               </ol>
             </aside>
             <p id="quick-share-refresh-state" role="status"></p>
@@ -86,11 +103,7 @@
               <ul id="quick-share-unnamed-peers"></ul>
             </details>
           </div>
-          <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
-          <div class="actions">
-            <a href="/online.html">Online-Transfer per QR-Code</a>
-          </div>
-        </div>
+        </section>
         <div class="card folder-card">
           <label for="quick-mode">Sichtbarkeit über das Quickmenü</label>
           <select id="quick-mode" disabled>
@@ -101,13 +114,6 @@
           <p>Erfordert die Windhawk-Mod ab Version 0.24.</p>
           <p id="quick-mode-status" role="status"></p>
         </div>
-        <ul id="nearby-devices"></ul>
-        <form id="connect-peer" class="card" hidden>
-          <label for="peer-invite">Einladung von <span id="peer-name"></span></label>
-          <input id="peer-invite" type="url" required placeholder="HTTPS-Einladungslink">
-          <button>Verbinden</button>
-          <p id="connect-status" role="status"></p>
-        </form>
       </section>
       <section id="friends-view" aria-labelledby="friends-heading" hidden>
         <h1 id="friends-heading" tabindex="-1">Freunde</h1>
