@@ -3,11 +3,30 @@ using System.Net;
 using System.Text.Json;
 
 internal sealed class QuickShareReceiver(
-    NearbyDevices nearby, string inbox, Inbox store, ILogger<QuickShareReceiver> logger)
+    NearbyDevices nearby, string inbox, Inbox store, string disabledPath, ILogger<QuickShareReceiver> logger)
     : BackgroundService
 {
     private volatile string status = "Aus";
-    public string Status => status;
+    private volatile bool enabled = !File.Exists(disabledPath);
+    private bool IsActive => enabled && nearby.IsVisible;
+    public string Status => enabled ? status : "Ausgeschaltet";
+
+    public void SetEnabled(bool value)
+    {
+        lock (requestLock)
+        {
+            if (value)
+            {
+                if (File.Exists(disabledPath)) File.Delete(disabledPath);
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(disabledPath))!);
+                using var marker = File.Open(disabledPath, FileMode.OpenOrCreate);
+            }
+            enabled = value;
+        }
+    }
 
     private static readonly JsonSerializerOptions Protocol = new(JsonSerializerDefaults.Web);
     private readonly object requestLock = new();
@@ -19,14 +38,14 @@ internal sealed class QuickShareReceiver(
     private SendState sending = new("idle", null);
     public object Snapshot()
     {
-        lock (requestLock) return new { status = Status, peers, sending };
+        lock (requestLock) return new { enabled, status = Status, peers = IsActive ? peers : [], sending = IsActive ? sending : null };
     }
 
     public bool Refresh()
     {
         lock (requestLock)
         {
-            if (!nearby.IsVisible || currentProcess is null || Status != "Im WLAN angekündigt")
+            if (!IsActive || currentProcess is null || Status != "Im WLAN angekündigt")
                 return false;
             try
             {
@@ -44,7 +63,7 @@ internal sealed class QuickShareReceiver(
     public bool CanSend(string id)
     {
         lock (requestLock)
-            return nearby.IsVisible && currentProcess is not null &&
+            return IsActive && currentProcess is not null &&
                 sending.State is not ("connecting" or "pin") && peers.Any(peer => peer.Id == id);
     }
 
@@ -86,14 +105,14 @@ internal sealed class QuickShareReceiver(
 
     public PendingRequest? GetRequest()
     {
-        lock (requestLock) return nearby.IsVisible ? pending : null;
+        lock (requestLock) return IsActive ? pending : null;
     }
 
     public bool Respond(Decision decision)
     {
         lock (requestLock)
         {
-            if (!nearby.IsVisible || currentProcess is null || pending?.Id != decision.Id) return false;
+            if (!IsActive || currentProcess is null || pending?.Id != decision.Id) return false;
             try
             {
                 currentProcess.StandardInput.WriteLine(decision.Id + (decision.Accept ? " accept" : " decline"));
@@ -148,7 +167,7 @@ internal sealed class QuickShareReceiver(
                 try
                 {
                     var request = JsonSerializer.Deserialize<PendingRequest>(line[8..], Protocol);
-                    if (nearby.IsVisible && request is not null && Guid.TryParseExact(request.Id, "N", out _) &&
+                    if (IsActive && request is not null && Guid.TryParseExact(request.Id, "N", out _) &&
                         request.Pin is { Length: 4 } && request.Pin.All(char.IsAsciiDigit))
                     {
                         pending = request;
@@ -193,7 +212,7 @@ internal sealed class QuickShareReceiver(
         {
             do
             {
-                var visible = nearby.IsVisible;
+                var visible = IsActive;
                 var wirelessAddress = visible ? PeerCertificate.FindWifiAddress() : null;
                 if (!Equals(previousAddress, wirelessAddress))
                 {

@@ -156,7 +156,7 @@ builder.Services.AddHostedService<QuickVisibility>(_ => quickVisibility);
 #endif
 #if OPENDROP_DESKTOP
 builder.Services.AddSingleton(sp => new QuickShareReceiver(
-    nearby, inbox, store, sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
+    nearby, inbox, store, Path.Combine(friendDirectory, "quick-share.disabled"), sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
 builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
 #endif
 await using var app = builder.Build();
@@ -238,6 +238,16 @@ app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
 app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
     ? Results.Ok(context.RequestServices.GetRequiredService<QuickShareReceiver>().Snapshot())
     : Results.NotFound());
+app.MapPost("/owner/quick-share/enabled", (HttpContext context, QuickShareReceiver receiver, QuickSharePreference preference) =>
+{
+    if (!IsOwnerAction(context)) return Results.NotFound();
+    try { receiver.SetEnabled(preference.Enabled); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("Die Quick-Share-Einstellung konnte nicht gespeichert werden.");
+    }
+    return Results.Ok(receiver.Snapshot());
+});
 app.MapPost("/owner/quick-share/refresh", (HttpContext context, QuickShareReceiver receiver) =>
     !IsOwnerAction(context) ? Results.NotFound() :
         receiver.Refresh() ? Results.Accepted() : Results.StatusCode(409));
@@ -481,6 +491,7 @@ static bool IsOwner(HttpContext context) =>
     context.Connection.RemoteIpAddress is { } remote &&
     IPAddress.IsLoopback(remote);
 
+internal sealed record QuickSharePreference(bool Enabled);
 internal sealed record OnlineReceipt(string SessionId, string Name, long Bytes, bool IsOutgoing);
 internal sealed record QuickTile(bool Enabled);
 internal sealed record QuickMode(string Mode);

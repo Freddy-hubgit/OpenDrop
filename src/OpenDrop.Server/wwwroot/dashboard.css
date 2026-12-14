@@ -116,3 +116,5 @@ body.dashboard {
 .settings-grid { display: grid; gap: 1rem; }
 .settings-path { overflow-wrap: anywhere; }
 #desktop-notice { margin-top: 1rem; }
+
+.workspace #quick-share-toggle[aria-pressed="false"] { background: #383549; color: var(--text); }

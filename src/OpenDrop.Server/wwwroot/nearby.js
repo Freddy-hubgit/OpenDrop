@@ -208,11 +208,36 @@ quickRefresh.addEventListener('click', async () => {
   }
 });
 
-function renderQuickShare({ status, peers, sending }) {
+const quickShareToggle = document.querySelector('#quick-share-toggle');
+let quickShareChanging = false;
+quickShareToggle.addEventListener('click', async () => {
+  quickShareChanging = true;
+  quickShareToggle.disabled = true;
+  try {
+    const response = await fetch('/owner/quick-share/enabled', {
+      method: 'POST',
+      headers: { 'X-OpenDrop-UI': 'nearby', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: quickShareToggle.getAttribute('aria-pressed') !== 'true' })
+    });
+    if (!response.ok) throw new Error();
+    renderQuickShare(await response.json());
+  } catch {
+    document.querySelector('#quick-share-status').textContent = 'Quick Share konnte nicht umgeschaltet werden.';
+  } finally {
+    quickShareChanging = false;
+    quickShareToggle.disabled = false;
+  }
+});
+
+function renderQuickShare({ enabled, status, peers, sending }) {
   const quickShare = document.querySelector('#quick-share-status');
-  quickShare.textContent = 'Quick Share · ' + status;
+  quickShare.textContent = 'Quick Share · ' +
+    (enabled && status === 'Aus' ? 'Wartet auf „Im WLAN sichtbar“' : status);
+  quickShareToggle.hidden = !window.chrome?.webview;
+  quickShareToggle.disabled = quickShareChanging;
+  quickShareToggle.setAttribute('aria-pressed', String(enabled));
   quickShare.hidden = false;
-  const hidden = !window.chrome?.webview;
+  const hidden = !enabled || !window.chrome?.webview;
   if (quickSharePanel.hidden !== hidden) quickSharePanel.hidden = hidden;
   if (hidden) return;
   const busy = sending?.state === 'connecting' || sending?.state === 'pin';
@@ -272,7 +297,10 @@ function renderQuickShare({ status, peers, sending }) {
 async function fetchPeers(options) {
   try {
     const quickResponse = await fetch('/owner/quick-share', options);
-    if (quickResponse.ok) renderQuickShare(await quickResponse.json());
+    if (quickResponse.ok) {
+      const data = await quickResponse.json();
+      if (!quickShareChanging) renderQuickShare(data);
+    }
   } catch {
     // The local transfer controls remain usable if this status is unavailable.
   }
