@@ -357,6 +357,7 @@ class InboundConnection(_ConnectionBase):
         frame.ParseFromString(raw)
         if frame.v1.type != ow.V1Frame.CONNECTION_REQUEST:
             raise HandshakeError("expected CONNECTION_REQUEST")
+        self.peer_endpoint_id = frame.v1.connection_request.endpoint_id
         self.peer_name, _ = parse_endpoint_info(
             frame.v1.connection_request.endpoint_info)
 

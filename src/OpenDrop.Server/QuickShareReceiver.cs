@@ -118,7 +118,7 @@ internal sealed class QuickShareReceiver(
         catch (UnauthorizedAccessException) { }
     }
 
-    private sealed record Peer(string Id, string Name, bool HasPublicName);
+    private sealed record Peer(string Id, string Name, bool HasPublicName, bool LearnedName = false);
     private sealed record SendState(string State, string? Pin);
     private sealed record SendEvent(string State, string? Pin, string? FileName, long? Bytes, string? Recipient);
     private sealed record ReceivedFile(string Name, long Bytes, string? Sender);

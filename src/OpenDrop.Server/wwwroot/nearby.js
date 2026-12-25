@@ -176,7 +176,7 @@ let quickBrowserError = '';
 function updateQuickListStatus() {
   if (!quickShareReady || refreshingQuickShare) return;
   if (quickBrowserError) { quickRefreshState.textContent = quickBrowserError; return; }
-  if (quickPeers.some(peer => peer.hasPublicName)) {
+  if (quickPeers.some(peer => peer.hasPublicName || peer.learnedName)) {
     quickRefreshState.textContent = '';
   } else {
     quickRefreshState.textContent = quickPeers.length
@@ -288,7 +288,7 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend }) {
   quickPeers = peers;
   quickShareReady = status === 'Im WLAN angekündigt';
   quickRefresh.disabled = refreshingQuickShare || !quickShareReady;
-  const isNew = peer => peer.hasPublicName && quickBaseline?.size > 0 &&
+  const isNew = peer => (peer.hasPublicName || peer.learnedName) && quickBaseline?.size > 0 &&
     quickBaseline.get(peer.id) !== peer.name;
   const ordered = [...peers].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) ||
     a.name.localeCompare(b.name, 'de'));
@@ -305,10 +305,15 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend }) {
         else if (browserSend) selectQuickShareFile(peer.id);
       };
       row.append(button);
+      if (peer.learnedName) {
+        const detail = document.createElement('small');
+        detail.textContent = 'Name aus bestätigter Übertragung · nicht verifiziert';
+        row.append(detail);
+      }
       return row;
     };
-    const named = ordered.filter(peer => peer.hasPublicName);
-    const unnamed = ordered.filter(peer => !peer.hasPublicName);
+    const named = ordered.filter(peer => peer.hasPublicName || peer.learnedName);
+    const unnamed = ordered.filter(peer => !peer.hasPublicName && !peer.learnedName);
     document.querySelector('#quick-share-peers').replaceChildren(...named.map(makeRow));
     const details = document.querySelector('#quick-share-unnamed');
     details.hidden = unnamed.length === 0;

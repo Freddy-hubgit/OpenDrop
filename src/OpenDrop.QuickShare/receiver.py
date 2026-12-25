@@ -15,6 +15,7 @@ from pathlib import Path
 
 from nearshare.core.connection import Events, InboundConnection, OutboundConnection, TransferDeclined, build_endpoint_info, random_endpoint_id
 from nearshare.core.mdns import Browser, SERVICE_TYPE, encode_instance_name
+from nearshare.core.peer_names import PeerNames
 from wifi_mdns import WifiAdvertisement
 
 log = logging.getLogger("OpenDrop.QuickShare")
@@ -97,7 +98,8 @@ def self_test():
 
 
 class Receiver:
-    def __init__(self, device_name, inbox):
+    def __init__(self, device_name, inbox, on_received_name):
+        self.on_received_name = on_received_name
         self.device_name = device_name
         self.inbox = inbox
         self.active = None
@@ -196,7 +198,15 @@ class Receiver:
             await writer.wait_closed()
             return
         self.active = asyncio.current_task()
-        events = Events(on_transfer_request=self.accept, on_complete=self.complete)
+        peername = writer.get_extra_info("peername")
+        host = peername[0] if peername else None
+
+        def complete(sender, paths):
+            self.complete(sender, paths)
+            if paths:
+                self.on_received_name(connection.peer_endpoint_id, host, sender)
+
+        events = Events(on_transfer_request=self.accept, on_complete=complete)
         try:
             with tempfile.TemporaryDirectory(prefix=".opendrop-quick-", dir=self.inbox) as staging:
                 connection = InboundConnection(reader, writer, events, self.device_name, Path(staging))
@@ -213,20 +223,32 @@ async def run(address, inbox, name):
     loop = asyncio.get_running_loop()
 
     inbox.mkdir(parents=True, exist_ok=True)
-    receiver = Receiver(name, inbox)
+    names = PeerNames()
 
     def report_peers(peers):
-        sendable = sorted((peer for peer in peers.values() if peer.port),
-                          key=lambda peer: not peer.has_public_name)
+        labels = names.labels(peer for peer in peers.values() if peer.port)
+        sendable = sorted(labels, key=lambda item: not (item[0].has_public_name or item[2]))
         print("PEERS " + json.dumps([
-            {"id": peer.instance, "name": peer.device_name,
-             "hasPublicName": peer.has_public_name}
-            for peer in sendable[:32]
+            {"id": peer.instance, "name": display_name,
+             "hasPublicName": peer.has_public_name, "learnedName": learned}
+            for peer, display_name, learned in sendable[:32]
         ]), flush=True)
 
     endpoint_id = random_endpoint_id()
     browser = Browser(report_peers, address=address)
     browser.ignore_instance(endpoint_id)
+
+    def received_name(endpoint, host, sender):
+        if names.remember(endpoint, host, sender):
+            report_peers(browser.peers)
+
+    receiver = Receiver(name, inbox, received_name)
+
+    async def expire_names():
+        while True:
+            await asyncio.sleep(10)
+            if names.expire():
+                report_peers(browser.peers)
 
     def watch_parent():
         for line in sys.stdin:
@@ -245,13 +267,15 @@ async def run(address, inbox, name):
             await browser.start()
             print("READY", flush=True)
             stop_task = asyncio.create_task(stop.wait())
+            expiry_task = asyncio.create_task(expire_names())
             try:
                 done, _ = await asyncio.wait((stop_task, advertisement.reader), return_when=asyncio.FIRST_COMPLETED)
                 if advertisement.reader in done:
                     advertisement.reader.result()
             finally:
                 stop_task.cancel()
-                await asyncio.gather(stop_task, return_exceptions=True)
+                expiry_task.cancel()
+                await asyncio.gather(stop_task, expiry_task, return_exceptions=True)
     finally:
         try:
             await browser.stop()
