@@ -1,10 +1,12 @@
 import asyncio
 import base64
 import ctypes
+import errno
 import ipaddress
 import json
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -17,6 +19,81 @@ from wifi_mdns import WifiAdvertisement
 
 log = logging.getLogger("OpenDrop.QuickShare")
 MAX_FILE_SIZE = 100 * 1024 * 1024
+
+
+def publish_received(source, destination):
+    """Move a staged file without replacing an existing destination."""
+    if os.name == "nt":
+        os.rename(source, destination)
+        return
+    try:
+        # The staging directory lives in the inbox, so this is normally
+        # an atomic, no-replace operation on the same filesystem.
+        os.link(source, destination, follow_symlinks=False)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        if error.errno not in (errno.EXDEV, errno.EPERM, errno.EACCES,
+                               errno.EOPNOTSUPP, errno.ENOSYS):
+            raise
+        # Filesystems without hard links (e.g. some removable drives).
+        # Exclusive creation also protects against concurrent receivers.
+        created = False
+        try:
+            with source.open("rb") as incoming:
+                with destination.open("xb") as outgoing:
+                    created = True
+                    shutil.copyfileobj(incoming, outgoing)
+                    outgoing.flush()
+        except BaseException:
+            if created:
+                destination.unlink(missing_ok=True)
+            raise
+    source.unlink()
+
+
+def self_test():
+    from unittest.mock import patch
+
+    from contextlib import nullcontext
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        for fallback in (False, True):
+            staged = root / "incoming"
+            target = root / "existing"
+            staged.write_bytes(b"new")
+            target.write_bytes(b"existing")
+            factory = (lambda: patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "no hardlinks"))) \
+                if fallback and os.name != "nt" else nullcontext
+            with factory():
+                try:
+                    publish_received(staged, target)
+                except FileExistsError:
+                    pass
+                else:
+                    raise AssertionError("existing file was replaced")
+            assert target.read_bytes() == b"existing"
+            assert staged.read_bytes() == b"new"
+            target.unlink()
+            with factory():
+                publish_received(staged, target)
+            assert target.read_bytes() == b"new"
+            assert not staged.exists()
+        if os.name != "nt":
+            staged.write_bytes(b"new")
+            target.unlink()
+            with patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "no hardlinks")), \
+                    patch("shutil.copyfileobj", side_effect=OSError("simulated write failure")):
+                try:
+                    publish_received(staged, target)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("simulated write failure did not propagate")
+            assert staged.read_bytes() == b"new"
+            assert not target.exists()
+    print("Quick Share self-test: OK", flush=True)
 
 
 class Receiver:
@@ -104,7 +181,7 @@ class Receiver:
             for index in range(1000):
                 name = path.name if index == 0 else f"{path.stem} ({index}){path.suffix}"
                 try:
-                    os.rename(path, self.inbox / name)
+                    publish_received(path, self.inbox / name)
                     size = (self.inbox / name).stat().st_size
                     print("RECEIVED " + json.dumps({"name": name, "bytes": size, "sender": sender}), flush=True)
                     break
@@ -189,9 +266,15 @@ async def run(address, inbox, name):
 
 
 if __name__ == "__main__":
-    set_app_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
-    set_app_id.argtypes = [ctypes.c_wchar_p]
-    set_app_id("OpenDrop.Windows")
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        sys.exit(0)
+    if os.name == "nt":
+        set_app_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        set_app_id.argtypes = [ctypes.c_wchar_p]
+        set_app_id("OpenDrop.Windows")
+    if len(sys.argv) != 4:
+        sys.exit("Usage: OpenDrop.QuickShare <IPv4> <inbox> <name>")
     logging.basicConfig(level=logging.INFO)
     address = str(ipaddress.IPv4Address(sys.argv[1]))
     asyncio.run(run(address, Path(sys.argv[2]).resolve(), sys.argv[3]))

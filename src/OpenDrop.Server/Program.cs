@@ -5,6 +5,12 @@ using System.Text;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using QRCoder;
 
+if (args is ["--update-target"])
+{
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(UpdateTarget.Current));
+    return;
+}
+
 if (args is ["--quick-visibility", var command])
 {
     await QuickVisibility.SendAsync(command);
@@ -155,10 +161,16 @@ builder.Services.AddHostedService<NearbyDevices>(_ => nearby);
 builder.Services.AddHostedService<QuickVisibility>(_ => quickVisibility);
 #endif
 #if OPENDROP_DESKTOP
-builder.Services.AddSingleton(sp => new QuickShareReceiver(
-    nearby, inbox, store, Path.Combine(friendDirectory, "quick-share.disabled"), sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
-builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
+var quickShareAvailable = true;
+#else
+var quickShareAvailable = OperatingSystem.IsLinux();
 #endif
+if (quickShareAvailable)
+{
+    builder.Services.AddSingleton(sp => new QuickShareReceiver(
+        nearby, inbox, store, Path.Combine(friendDirectory, "quick-share.disabled"), sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
+    builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
+}
 await using var app = builder.Build();
 
 app.Use(async (context, next) =>
@@ -204,6 +216,45 @@ app.UseStaticFiles();
 app.MapGet("/owner", (HttpContext context) =>
     IsOwner(context) ? Results.File(Path.Combine(app.Environment.ContentRootPath, "owner.html"),
         "text/html; charset=utf-8") : Results.NotFound());
+app.MapGet("/owner/settings/platform", (HttpContext context) =>
+{
+    if (!IsOwner(context)) return Results.NotFound();
+    var target = UpdateTarget.Current;
+    return Results.Ok(new
+    {
+        platform = target?.Platform ?? "Unbekannt",
+        architecture = target?.Architecture,
+        version = typeof(UpdateTarget).Assembly.GetName().Version!.ToString(3),
+        assetName = target?.AssetName,
+        receiveFolder = inbox,
+        preferredFolder = folderPreference is null ? null : ReceiveFolderPreference.Read(folderPreference),
+        canChooseFolder = OperatingSystem.IsLinux() && folderPreference is not null
+    });
+});
+if (OperatingSystem.IsLinux())
+{
+    app.MapPost("/owner/settings/folder", (HttpContext context, LinuxFolderPreference preference) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        if (folderPreference is null) return Results.Conflict("Der Empfangsordner wird beim Start vorgegeben.");
+        if (preference.Folder is not { Length: > 0 and <= 4096 } folder ||
+            folder.Any(char.IsControl) || !Path.IsPathFullyQualified(folder))
+            return Results.BadRequest("Bitte einen absoluten Ordnerpfad eingeben.");
+        try
+        {
+            ReceiveFolderPreference.Save(folderPreference, folder);
+            return Results.Ok(new { folder = Path.GetFullPath(folder) });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return Results.BadRequest("Der Ordner konnte nicht gespeichert werden. Prüfe den Pfad und die Zugriffsrechte.");
+        }
+    });
+    app.MapPost("/owner/settings/update", async (HttpContext context) =>
+        IsOwnerAction(context)
+            ? Results.Ok(new { message = (await ReleaseUpdater.CheckAsync(context.RequestAborted)).Message })
+            : Results.NotFound());
+}
 app.MapGet("/owner/invitation", (HttpContext context) =>
 {
     if (!IsOwner(context)) return Results.NotFound();
@@ -234,29 +285,76 @@ app.MapPost("/owner/online/receipt", (HttpContext context, OnlineReceipt receipt
 app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
     ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))
     : Results.NotFound());
-#if OPENDROP_DESKTOP
-app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
-    ? Results.Ok(context.RequestServices.GetRequiredService<QuickShareReceiver>().Snapshot())
-    : Results.NotFound());
-app.MapPost("/owner/quick-share/enabled", (HttpContext context, QuickShareReceiver receiver, QuickSharePreference preference) =>
+if (quickShareAvailable)
 {
-    if (!IsOwnerAction(context)) return Results.NotFound();
-    try { receiver.SetEnabled(preference.Enabled); }
-    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)
+        ? Results.Ok(context.RequestServices.GetRequiredService<QuickShareReceiver>().Snapshot())
+        : Results.NotFound());
+    app.MapPost("/owner/quick-share/enabled", (HttpContext context, QuickShareReceiver receiver, QuickSharePreference preference) =>
     {
-        return Results.Problem("Die Quick-Share-Einstellung konnte nicht gespeichert werden.");
-    }
-    return Results.Ok(receiver.Snapshot());
-});
-app.MapPost("/owner/quick-share/refresh", (HttpContext context, QuickShareReceiver receiver) =>
-    !IsOwnerAction(context) ? Results.NotFound() :
-        receiver.Refresh() ? Results.Accepted() : Results.StatusCode(409));
-app.MapGet("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver) =>
-    IsOwner(context) ? Results.Ok(new { request = receiver.GetRequest() }) : Results.NotFound());
-app.MapPost("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver,
-    QuickShareReceiver.Decision decision) => IsOwnerAction(context)
-        ? Results.Ok(new { applied = receiver.Respond(decision) }) : Results.NotFound());
-#endif
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        try { receiver.SetEnabled(preference.Enabled); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("Die Quick-Share-Einstellung konnte nicht gespeichert werden.");
+        }
+        return Results.Ok(receiver.Snapshot());
+    });
+    app.MapPost("/owner/quick-share/refresh", (HttpContext context, QuickShareReceiver receiver) =>
+        !IsOwnerAction(context) ? Results.NotFound() :
+            receiver.Refresh() ? Results.Accepted() : Results.StatusCode(409));
+    app.MapGet("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver) =>
+        IsOwner(context) ? Results.Ok(new { request = receiver.GetRequest() }) : Results.NotFound());
+    app.MapPost("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver,
+        QuickShareReceiver.Decision decision) => IsOwnerAction(context)
+            ? Results.Ok(new { applied = receiver.Respond(decision) }) : Results.NotFound());
+}
+// Linux has no WinForms file picker. Receive only an explicitly selected
+// browser file; never accept arbitrary local filesystem paths over HTTP.
+using var quickShareUpload = new SemaphoreSlim(1);
+if (OperatingSystem.IsLinux())
+{
+    app.MapPost("/owner/quick-share/send", async (HttpContext context,
+        QuickShareReceiver receiver, string peer, string name) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
+            name.Contains('/') || name.Contains('\\') || name.Any(char.IsControl) ||
+            Encoding.UTF8.GetByteCount(name) > 240 ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return Results.BadRequest("Ungültiger Dateiname.");
+        if (!string.Equals(context.Request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase) ||
+            context.Request.ContentLength is not long length || length < 0 || length > maxUploadBytes)
+            return Results.BadRequest("Datei muss eine bekannte Größe bis 100 MiB haben.");
+        if (!receiver.CanSend(peer) || !await quickShareUpload.WaitAsync(0, context.RequestAborted))
+            return Results.StatusCode(409);
+
+        string? staging = null;
+        try
+        {
+            staging = Directory.CreateTempSubdirectory("opendrop-quick-send-").FullName;
+            var path = Path.Combine(staging, name);
+            await using (var output = new FileStream(path, FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                await context.Request.Body.CopyToAsync(output, context.RequestAborted);
+                if (output.Length != length) return Results.BadRequest("Unvollständige Datei.");
+            }
+            if (!receiver.SendStaged(peer, path, staging)) return Results.StatusCode(409);
+            staging = null; // ownership transferred to QuickShareReceiver
+            return Results.Accepted();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("Die Datei konnte nicht zum Senden vorbereitet werden.");
+        }
+        finally
+        {
+            if (staging is not null) QuickShareReceiver.DeleteStaging(staging);
+            quickShareUpload.Release();
+        }
+    });
+}
 app.MapGet("/owner/nearby", (HttpContext context) => IsOwner(context)
     ? Results.Ok(nearby.Snapshot())
     : Results.NotFound());
@@ -417,7 +515,7 @@ app.MapPost("/api/upload", async (HttpContext context) =>
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {
-    Console.WriteLine($"OpenDrop Windows: {localUrl}/owner");
+    Console.WriteLine($"OpenDrop {UpdateTarget.Current?.Label ?? "Server"}: {localUrl}/owner");
     Console.WriteLine($"Empfangsordner: {inbox}");
 });
 try
@@ -491,6 +589,7 @@ static bool IsOwner(HttpContext context) =>
     context.Connection.RemoteIpAddress is { } remote &&
     IPAddress.IsLoopback(remote);
 
+internal sealed record LinuxFolderPreference(string Folder);
 internal sealed record QuickSharePreference(bool Enabled);
 internal sealed record OnlineReceipt(string SessionId, string Name, long Bytes, bool IsOutgoing);
 internal sealed record QuickTile(bool Enabled);

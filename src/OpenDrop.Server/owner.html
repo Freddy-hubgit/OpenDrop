@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenDrop Windows</title>
+  <title>OpenDrop</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
   <script src="/dashboard.js" defer></script>
@@ -15,7 +15,7 @@
 <body class="dashboard">
   <div class="workspace">
     <aside class="sidebar">
-      <div class="brand"><button class="brand-mark" id="home-button" type="button" aria-label="Zur Empfangsseite" title="Zur Empfangsseite">⌂</button><span>OpenDrop<small>Windows</small></span></div>
+      <div class="brand"><button class="brand-mark" id="home-button" type="button" aria-label="Zur Empfangsseite" title="Zur Empfangsseite">⌂</button><span>OpenDrop<small id="platform-label">OpenDrop</small></span></div>
       <nav class="navigation" aria-label="App-Menü">
         <button type="button" aria-controls="receive-view" aria-current="page"><span aria-hidden="true">↓</span>Empfangen</button>
         <button type="button" aria-controls="devices-view"><span aria-hidden="true">◎</span>Geräte in der Nähe</button>
@@ -163,9 +163,14 @@
             <div class="actions">
               <button id="settings-folder" type="button" disabled>Ordner auswählen</button>
             </div>
-            <p id="settings-folder-note"></p>
+            <form id="settings-linux-folder" hidden>
+              <label for="settings-linux-folder-input">Neuer Empfangsordner</label>
+              <input id="settings-linux-folder-input" type="text" required maxlength="4096" autocomplete="off">
+              <button type="submit">Speichern</button>
+            </form>
+            <p id="settings-folder-note" role="status"></p>
           </div>
-          <div class="card">
+          <div class="card" id="settings-browser-card">
             <h2>Handy-Browser im WLAN</h2>
             <p id="settings-browser-status" role="status"></p>
             <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend „Im WLAN sichtbar“ und scanne den QR-Code unter „Empfangen“.</p>
@@ -177,13 +182,15 @@
           <div class="card">
             <h2>Updates</h2>
             <p id="settings-version"></p>
+            <p id="settings-update-target" class="settings-path"></p>
+            <p id="settings-linux-release" hidden><a href="https://github.com/Freddy-hubgit/OpenDrop/releases" target="_blank" rel="noopener noreferrer">GitHub-Releases öffnen</a></p>
             <p id="settings-update-status" role="status"></p>
             <div class="actions">
               <button id="settings-update-check" type="button" disabled>Updates prüfen</button>
               <button id="settings-update-install" type="button" hidden>Installieren</button>
             </div>
           </div>
-          <div class="card">
+          <div class="card" id="settings-taskbar-card">
             <h2>Taskleiste</h2>
             <p>Hefte den Starter einmal an, damit die Taskleiste auch nach Updates die aktuelle Version öffnet.</p>
             <div class="actions">

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Smoke test of the actual published Linux server. No phone or Wi-Fi required.
+set -euo pipefail
+app="$(cd "$1" && pwd)/OpenDrop.Server"
+version="$2"
+tmp="$(mktemp -d)"
+pid=""
+cleanup() {
+  if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+mkdir -p "$tmp/config" "$tmp/home"
+HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" "$app" --OpenDrop:Port=5198 --OpenDrop:FriendDirectory="$tmp/config" >"$tmp/server.log" 2>&1 &
+pid=$!
+url=http://127.0.0.1:5198
+for i in {1..60}; do
+  if curl -fsS "$url/owner/settings/platform" >"$tmp/platform.json" 2>/dev/null; then break; fi
+  if ! kill -0 "$pid" 2>/dev/null; then cat "$tmp/server.log"; exit 1; fi
+  sleep 1
+done
+python - "$tmp/platform.json" "$version" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["platform"] == "Linux"
+assert d["architecture"] == "x64"
+assert d["version"] == sys.argv[2]
+assert d["assetName"] == "OpenDrop-Linux-linux-x64.tar.gz"
+assert d["canChooseFolder"]
+PY
+curl -fsS "$url/owner" >"$tmp/owner.html"
+grep -q 'settings-linux-folder' "$tmp/owner.html"
+curl -fsS "$url/owner/quick-share" | python -c 'import json,sys; assert json.load(sys.stdin)["browserSend"]'
+payload=$(python -c 'import json,sys; print(json.dumps({"folder":sys.argv[1]}))' "$tmp/received")
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$payload" "$url/owner/settings/folder")" == 404 ]]
+curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data "$payload" "$url/owner/settings/folder"
+[[ "$(cat "$tmp/config/receive-folder.txt")" == "$tmp/received" ]]
+[[ -d "$tmp/received" ]]
+echo 'Linux settings and Quick Share API smoke test: OK'
