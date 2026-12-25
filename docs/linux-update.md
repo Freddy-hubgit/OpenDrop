@@ -3,7 +3,7 @@
 The same owner UI displays the server's version, OS and CPU architecture.
 The Windows desktop updater still downloads and checks Windows ZIP packages.
 Linux checks the exact Linux tar.gz asset in the shared release manifest, but
-does not run an automatic installer.
+does not run an automatic installer in the GUI. A separate console updater is provided.
 
 ## Linux (x64)
 
@@ -35,6 +35,23 @@ Actual Android/Windows interoperability should be tested on a real device.
 Linux does not support Windows taskbar and Win+A integrations. Existing native
 Windows HTTPS certificate settings are not exposed in the Linux UI. Linux
 AirDrop/Owly integration is not included in this Quick Share update.
+
+## Install published Linux updates
+
+The updater requires Python 3.12 or newer and the existing per-user installation
+under `~/.local/share/opendrop/dev-server`. It never uses sudo. Check for an
+update, then close OpenDrop and run the installer:
+
+```bash
+python3 tools/update-linux.py
+python3 tools/update-linux.py --install
+```
+
+It selects only the exact Linux architecture asset, verifies the published
+SHA-256 and size, safely extracts into a temporary directory, validates the
+package version and target, and backs up the old server directory before replacing
+it. It does not change the launcher, receive folder or saved settings.
+If there is no Linux release, it makes no changes. The GUI remains check-only.
 
 ## Release packaging
 
