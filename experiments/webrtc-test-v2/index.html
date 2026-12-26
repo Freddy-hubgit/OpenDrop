@@ -1,0 +1,72 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>OpenDrop · WebRTC-Dateitest V2</title><style>body{background:#17161c;color:#eee;font:16px system-ui;margin:0;padding:24px}main{max-width:640px;margin:auto}button:disabled{opacity:.5} input,select{font:inherit;margin:8px 0;max-width:100%}button{background:#d8baf9;color:#241a30;border:0;border-radius:8px;padding:14px;font:inherit;font-weight:bold}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#22212c;padding:16px;border-radius:8px}a{color:#d8baf9}img{max-width:100%;background:white}</style><main><h1>OpenDrop · WebRTC-Dateitest V2</h1><p id="status">Bereit.</p><button id="start">Test starten</button><p id="invite"></p><img id="qr" hidden alt="QR-Code für das Smartphone"><section id="transfer" hidden><h2>Dateiübertragung</h2><p>Prototyp: bis 100 MiB pro Datei. Messdaten werden nicht gespeichert.</p><input id="file" type="file"><button id="sendFile" disabled>Datei senden</button><p><a id="download" hidden></a></p><div id="benchPanel"><h2>Geschwindigkeitstest</h2><select id="size"><option value="10">10 MB</option><option value="100">100 MB</option><option value="500">500 MB</option><option value="all">10 + 100 + 500 MB</option></select> <button id="bench" disabled>Beide Richtungen testen</button></div><p id="progress" role="status"></p></section><pre id="log" aria-live="polite"></pre></main><script>
+'use strict';
+const $=id=>document.getElementById(id), log=s=>{$('log').textContent+=s+'\n';};
+const desktop=location.hostname==='127.0.0.1';
+const params=new URLSearchParams(location.hash.slice(1));
+const enc=new TextEncoder(), dec=new TextDecoder();
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+const bytes=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
+let pc, key, session, callback, testId;
+function assert(x,m){if(!x)throw Error(m)}
+async function seal(value,role){const iv=crypto.getRandomValues(new Uint8Array(12));const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('ODropRTC2:'+session+':'+role)},key,enc.encode(JSON.stringify(value)));return {iv:hex(iv),ct:hex(new Uint8Array(data))};}
+async function unseal(o,role){assert(o&&/^[0-9a-f]{24}$/.test(o.iv)&&/^(?:[0-9a-f]{2})+$/.test(o.ct),'Ungültige Nachricht');return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(o.iv),additionalData:enc.encode('ODropRTC2:'+session+':'+role)},key,bytes(o.ct))));}
+async function req(path,body){const opts={cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(10000)};if(body!==undefined){opts.method='POST';opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(body);}const r=await fetch(path,opts);if(!r.ok)throw Error('HTTP '+r.status);return r.json();}
+async function gather(){if(pc.iceGatheringState==='complete')return;await new Promise((ok,no)=>{const t=setTimeout(()=>{pc.removeEventListener('icegatheringstatechange',done);no(Error('ICE-Zeitlimit'));},12000);function done(){if(pc.iceGatheringState==='complete'){clearTimeout(t);pc.removeEventListener('icegatheringstatechange',done);ok();}}pc.addEventListener('icegatheringstatechange',done);done();});}
+const CHUNK=32768, FILE_LIMIT=100*1024*1024, SIZES=[10,100,500];
+let dc,tx=null,rx=null,pendingBench=null,suite=false,downloadUrl=null;
+const controls=$('transfer'), sendBtn=$('sendFile'), benchBtn=$('bench'), selectFile=$('file');
+function ui(){const open=dc?.readyState==='open';controls.hidden=!open;sendBtn.disabled=!open||!!tx||!!rx||suite||!!pendingBench||!selectFile.files.length;benchBtn.disabled=!open||!!tx||!!rx||suite||!!pendingBench;}
+selectFile.onchange=ui;
+function signal(m){assert(dc?.readyState==='open','Datenkanal geschlossen');dc.send(JSON.stringify(m));}
+function timed(label,ms=120000){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});promise.catch(()=>{});const timer=setTimeout(()=>reject(Error(label+': Zeitlimit')),ms);return {promise,resolve:v=>{clearTimeout(timer);resolve(v)},reject:e=>{clearTimeout(timer);reject(e)}};}
+function report(label,n,ms){log(`${label}: ${(n/1e6).toFixed(2)} MB | ${(ms/1000).toFixed(2)} s | ${(n/ms/1000).toFixed(2)} MB/s | ${(n/ms/125).toFixed(1)} Mbit/s`);}
+function stopTransfer(e){log('TRANSFERFEHLER: '+e.message);tx?.accept.reject(e);tx?.done.reject(e);pendingBench?.result.reject(e);tx=rx=null;pc?.close();ui();}
+async function drain(){while(dc.bufferedAmount>1024*1024){assert(dc.readyState==='open','Datenkanal geschlossen');await new Promise(r=>setTimeout(r,10));}}
+async function sendPayload(kind,size,source,name=''){
+ assert(!tx&&!rx&&dc?.readyState==='open','Andere Übertragung aktiv');
+ const id=hex(crypto.getRandomValues(new Uint8Array(8))), accept=timed('Annahme',90000),done=timed('Empfangsbestätigung',600000);
+ tx={id,accept,done};ui();
+ try{
+  signal({t:'offer',kind,id,size,name});await accept.promise;
+  const start=performance.now();let seq=0;const pattern=kind==='bench'?crypto.getRandomValues(new Uint8Array(CHUNK)):null;
+  for(let offset=0;offset<size;offset+=CHUNK){await drain();const n=Math.min(CHUNK,size-offset),payload=pattern?pattern.subarray(0,n):new Uint8Array(await source.slice(offset,offset+n).arrayBuffer());assert(payload.length===n,'Dateigröße geändert');const frame=new Uint8Array(n+4);new DataView(frame.buffer).setUint32(0,seq++);frame.set(payload,4);dc.send(frame);if(seq%128===0){$('progress').textContent=`Sende ${(Math.min(offset+n,size)/1e6).toFixed(1)} / ${(size/1e6).toFixed(1)} MB`;await new Promise(r=>setTimeout(r,0));}}
+  signal({t:'end',id});await done.promise;report((kind==='bench'?'Messung':'Datei')+' gesendet',size,Math.max(1,performance.now()-start));$('progress').textContent='Übertragung abgeschlossen.';
+ }catch(e){if(e.message!=='Abgelehnt')stopTransfer(e);throw e;}finally{tx=null;ui();}
+}
+function validOffer(m){return /^[a-f0-9]{16}$/.test(m.id||'')&&Number.isSafeInteger(m.size)&&m.size>=0&&((m.kind==='bench'&&SIZES.includes(m.size/1e6))||(m.kind==='file'&&m.size<=FILE_LIMIT&&typeof m.name==='string'&&m.name.length>0&&m.name.length<=255));}
+function onControl(m){
+ if(m.t==='offer'){
+  assert(validOffer(m),'Ungültiges Angebot');
+  if(tx||rx||(m.kind==='bench'&&desktop&&(!pendingBench||pendingBench.size!==m.size))){signal({t:'reject',id:m.id});return;}
+  if(m.kind==='file'&&!confirm(`Datei empfangen?\n${m.name}\n${(m.size/1e6).toFixed(2)} MB`)){signal({t:'reject',id:m.id});return;}
+  rx={...m,received:0,seq:0,start:performance.now(),parts:m.kind==='file'?[]:null};signal({t:'accept',id:m.id});ui();return;
+ }
+ if(m.t==='accept'||m.t==='reject'||m.t==='ack'){
+  assert(tx&&m.id===tx.id,'Unpassende Antwort');
+  if(m.t==='accept')tx.accept.resolve();else if(m.t==='reject'){tx.accept.reject(Error('Abgelehnt'));tx.done.reject(Error('Abgelehnt'));}else tx.done.resolve();return;
+ }
+ if(m.t==='end'){
+  assert(rx&&m.id===rx.id&&rx.received===rx.size,'Unvollständige Übertragung');const r=rx;rx=null;
+  if(r.kind==='file'){
+   if(downloadUrl)URL.revokeObjectURL(downloadUrl);downloadUrl=URL.createObjectURL(new Blob(r.parts,{type:'application/octet-stream'}));const a=$('download');a.href=downloadUrl;a.download=r.name.replace(/[\\/\x00-\x1f]/g,'_').replace(/^\.+$/,'Datei')||'Datei';a.textContent='Empfangene Datei speichern: '+a.download;a.hidden=false;
+  }
+  report((r.kind==='bench'?'Messung':'Datei')+' empfangen',r.size,Math.max(1,performance.now()-r.start));signal({t:'ack',id:r.id});$('progress').textContent='Empfang abgeschlossen.';
+  if(r.kind==='bench'&&desktop&&pendingBench){const b=pendingBench;pendingBench=null;b.result.resolve();}ui();return;
+ }
+ if(m.t==='bench-request'){
+  assert(!desktop&&!tx&&!rx&&SIZES.includes(m.size/1e6),'Ungültige Messanforderung');void sendPayload('bench',m.size,null).catch(e=>log(e.message));return;
+ }
+ throw Error('Unbekannte Nachricht');
+}
+function onBinary(buf){assert(rx&&buf instanceof ArrayBuffer&&buf.byteLength>=5&&buf.byteLength<=CHUNK+4,'Ungültiger Datenblock');const n=buf.byteLength-4;assert(new DataView(buf).getUint32(0)===rx.seq++&&n===Math.min(CHUNK,rx.size-rx.received),'Block fehlt oder Größe ungültig');if(rx.parts)rx.parts.push(new Uint8Array(buf,4));rx.received+=n;if(rx.seq%128===0)$('progress').textContent=`Empfange ${(rx.received/1e6).toFixed(1)} / ${(rx.size/1e6).toFixed(1)} MB`;}
+function channel(ch){dc=ch;ch.binaryType='arraybuffer';ch.onopen=()=>{log('DataChannel geöffnet: DTLS-verschlüsselt');$('status').textContent='Direktverbindung erfolgreich';if(!desktop){testId=hex(crypto.getRandomValues(new Uint8Array(16)));ch.send('TEST:'+testId);}ui();};ch.onmessage=e=>{try{if(desktop&&typeof e.data==='string'&&/^TEST:[0-9a-f]{32}$/.test(e.data)){log('Testnachricht empfangen.');ch.send('OK:'+e.data.slice(5));}else if(!desktop&&e.data==='OK:'+testId){log('Antwort vom Laptop empfangen. TEST BESTANDEN.');$('status').textContent='Verbindung getestet. Dateien und Messungen möglich.';}else if(typeof e.data==='string'){onControl(JSON.parse(e.data));}else onBinary(e.data);}catch(err){stopTransfer(err);}};ch.onerror=()=>stopTransfer(Error('Datenkanalfehler'));ch.onclose=()=>{tx?.accept.reject(Error('Verbindung getrennt'));tx?.done.reject(Error('Verbindung getrennt'));pendingBench?.result.reject(Error('Verbindung getrennt'));ui();};}
+sendBtn.onclick=async()=>{const f=selectFile.files[0];if(!f)return;if(f.size>FILE_LIMIT){log('Dateilimit im Prototyp: 100 MiB. 500 MB sind als synthetische Messung möglich.');return;}try{await sendPayload('file',f.size,f,f.name);}catch(e){log(e.message);}};
+benchBtn.onclick=async()=>{if(suite||tx||rx)return;suite=true;ui();try{const selected=$('size').value;const sizes=selected==='all'?SIZES:[Number(selected)];for(const mb of sizes){const size=mb*1e6;log(`--- ${mb} MB: Laptop → Handy ---`);await sendPayload('bench',size,null);log(`--- ${mb} MB: Handy → Laptop ---`);const result=timed('Rückmessung',600000);pendingBench={size,result};signal({t:'bench-request',size});await result.promise;}log('MESSREIHE BESTANDEN.');}catch(e){log('Messung abgebrochen: '+e.message);if(dc?.readyState==='open')stopTransfer(e);}finally{pendingBench=null;suite=false;ui();}};
+if(!desktop)$('benchPanel').hidden=true;
+async function init(secret){assert(isSecureContext&&crypto.subtle,'Kein sicherer Browserkontext');assert(/^[0-9a-f]{64}$/.test(secret),'Ungültiger Schlüssel');key=await crypto.subtle.importKey('raw',bytes(secret),'AES-GCM',false,['encrypt','decrypt']);pc=new RTCPeerConnection({iceServers:[]});pc.oniceconnectionstatechange=()=>log('ICE: '+pc.iceConnectionState);pc.onconnectionstatechange=()=>log('WebRTC: '+pc.connectionState);}
+async function laptop(){const cfg=await req('/config');session=cfg.session;await init(cfg.secret);channel(pc.createDataChannel('test'));await pc.setLocalDescription(await pc.createOffer());await gather();await req('/offer',await seal(pc.localDescription,'offer'));$('invite').textContent='Mit dem Smartphone scannen. Browser-Netzwerkzugriff erlauben.';const a=document.createElement('a');a.textContent='Einladungslink kopieren/öffnen';a.href=cfg.url;$('invite').append(document.createElement('br'),a);if(cfg.hasQr){$('qr').src='/qr';$('qr').hidden=false;}log('Warte auf Antwort des Handys (max. 300 Sekunden).');for(let i=0;i<300;i++){const r=await req('/answer');if(r.answer){await pc.setRemoteDescription(await unseal(r.answer,'answer'));log('Authentifizierte Antwort angenommen.');return;}await new Promise(r=>setTimeout(r,1000));}throw Error('Keine Antwort innerhalb von 300 Sekunden');}
+async function phone(){session=params.get('id');const ip=params.get('ip');assert(/^[0-9a-f]{32}$/.test(session||''),'QR-Code fehlt oder ungültig');assert(/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)[0-9.]+$/.test(ip||'')&&ip.split('.').length===4&&ip.split('.').every(x=>/^\d{1,3}$/.test(x)&&+x<=255),'Keine private IPv4-Adresse');callback='http://'+ip+':5181';await init(params.get('k')||'');history.replaceState(null,'',location.pathname);log('Sicherer Kontext: '+isSecureContext);log('Teste lokalen HTTP-Rückkanal …');const offer=await req(callback+'/signal/'+session);log('Lokaler HTTP-Zugriff erfolgreich.');await pc.setRemoteDescription(await unseal(offer,'offer'));log('Angebot authentifiziert.');pc.ondatachannel=e=>channel(e.channel);await pc.setLocalDescription(await pc.createAnswer());await gather();await req(callback+'/signal/'+session,await seal(pc.localDescription,'answer'));log('Verschlüsselte Antwort an Laptop gesendet.');}
+$('start').onclick=async()=>{$('start').disabled=true;try{await (desktop?laptop():phone());}catch(e){log('FEHLER: '+e.message);$('status').textContent='Test fehlgeschlagen. Für neuen Versuch Laptop-Skript neu starten.';pc?.close();}};
+if(!desktop&&'serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>log('Offline-Seite v2 zwischengespeichert.')).catch(e=>log('Offline-Speicher nicht verfügbar: '+e.message));}
+if(!desktop){$('status').textContent=params.has('id')?'Einladung erkannt. Bitte Test starten und gegebenenfalls Zugriff auf das lokale Netzwerk erlauben.':'Keine Einladung. QR-Code vom Laptop scannen.';}
+</script></html>
