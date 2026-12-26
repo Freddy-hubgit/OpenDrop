@@ -361,7 +361,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
             lock (gate)
             {
                 peers = found.Values.OrderByDescending(p => p.Confirmed).ThenBy(p => p.Name).ToArray();
-                scanStatus = peers.Length == 0 ? "Keine Geräte gefunden. Öffne AirDrop auf dem entsperrten Apple-Gerät."
+                scanStatus = peers.Length == 0 ? "Keine Geräte gefunden."
                     : $"{peers.Length} Geräte gefunden.";
             }
         }

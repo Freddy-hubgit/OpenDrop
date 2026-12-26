@@ -50,7 +50,9 @@ async function refresh() {
     }
     if (!qrAvailable) { qr.removeAttribute('src'); delete qr.dataset.generation; }
     document.querySelector('#overview-status').textContent = 'Empfangsserver bereit';
-    document.querySelector('#folder').textContent = data.inbox;
+    const folderPath = document.querySelector('#folder');
+    folderPath.textContent = data.inbox;
+    folderPath.title = data.inbox;
     document.querySelector('#history-save-warning').hidden = !data.historySaveFailed;
     const snapshot = JSON.stringify(data.receipts);
     if (snapshot !== lastReceipts) {

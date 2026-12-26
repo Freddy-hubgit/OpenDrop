@@ -109,9 +109,10 @@ body.dashboard {
 #quick-share-send-pin strong { font-size: 1.7rem; letter-spacing: .12em; }
 
 #quick-share-peers, #quick-share-unnamed-peers { display: grid; gap: .5rem; padding: 0; list-style: none; }
-#quick-share-hint { margin-top: 1rem; color: var(--muted); }
-#quick-share-hint h3 { margin: 0; color: var(--text); }
-#quick-share-hint ol { margin: .4rem 0 0; padding-inline-start: 1.4rem; }
+.discovery-hint { margin-top: 1rem; padding-top: .9rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .86rem; }
+.discovery-hint h3 { margin: 0; color: var(--text); font-size: .96rem; }
+.discovery-hint ol { margin: .4rem 0 0; padding-inline-start: 1.25rem; }
+.discovery-hint li + li { margin-top: .35rem; }
 
 .settings-grid { display: grid; gap: 1rem; }
 .settings-path { overflow-wrap: anywhere; }
@@ -227,3 +228,14 @@ body.dashboard { --background:#17161d; --surface:#20202b; --accent:#d3b9f4; }
 @media(min-width:1500px) {
   .overview-grid .device-list li:has(> div) { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
 }
+
+/* The complete path is always visible, including long Windows and Linux paths. */
+.overview-info { grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1.8fr); }
+.overview-info #folder {
+  display:block; min-width:0; max-width:100%; white-space:pre-wrap;
+  overflow-wrap:anywhere; word-break:break-word; overflow:visible; text-overflow:clip;
+  user-select:text; line-height:1.45;
+}
+.overview-grid .protocol-title { min-height:2.9rem; }
+.workspace #devices-view .protocol-actions button { width:100%; justify-self:stretch; }
+@media(max-width:750px) { .overview-info { grid-template-columns:minmax(0,1fr); } .overview-grid .protocol-title { min-height:0; } }

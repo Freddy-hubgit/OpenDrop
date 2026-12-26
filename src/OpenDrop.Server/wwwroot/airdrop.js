@@ -6,6 +6,7 @@
   const autoChannel = el('airdrop-auto-channel');
   const live = el('airdrop-live-status');
   const list = el('airdrop-peers');
+  const discoveryHint = createDiscoveryHint(el('airdrop-hint'));
   let state, changing = false, uploading = false, snapshot, legacyLoaded = false;
   let localError = '', inspecting = false;
 
@@ -20,18 +21,18 @@
     toggle.setAttribute('aria-pressed', String(data.enabled));
     toggle.disabled = changing || !data.available || data.stopping;
     refresh.disabled = changing || !data.ready || data.scanning || data.sending || uploading;
-    el('airdrop-help').hidden = data.available && data.enabled;
     live.textContent = data.channelSwitchSuggested && data.status.includes('AirDrop can only share channel')
       ? 'Der aktuelle WLAN-Kanal ist für AirDrop nicht geeignet. Der automatische Wechsel konnte nicht abgeschlossen werden.'
       : data.status;
     autoChannel.hidden = !data.channelSwitchSuggested || data.enabled || data.stopping || !data.available;
     autoChannel.disabled = changing;
-    el('airdrop-channel-hint').hidden = !data.available || data.enabled || data.stopping;
-    toggle.title = data.enabled ? 'AirDrop ausschalten' : 'AirDrop einschalten';
+    el('airdrop-help').hidden = autoChannel.hidden;
+    toggle.title = data.enabled ? 'AirDrop ausschalten' : 'AirDrop einschalten · Bei Bedarf wird der WLAN-Kanal gewechselt; die Verbindung kann kurz unterbrochen werden.';
     el('airdrop-scan-status').textContent = localError || data.scanStatus ||
-      (data.ready ? 'Öffne AirDrop auf dem entsperrten Apple-Gerät und aktualisiere die Liste.' : '');
+      (data.ready && !data.peers.length ? 'Suche nach AirDrop-Geräten …' : '');
     const busy = data.scanning || data.sending || uploading || inspecting || !data.ready;
     const peers = data.ready ? data.peers : [];
+    discoveryHint.update(data.available && data.enabled && data.ready, peers.length);
     const key = JSON.stringify([peers, busy, data.legacyAvailable]);
     if (key !== snapshot) {
       snapshot = key;
@@ -111,6 +112,7 @@
     finally { changing = false; await load(); }
   };
   refresh.onclick = async () => {
+    discoveryHint.restart();
     localError = ''; refresh.disabled = true;
     try { if (!(await post('refresh')).ok) throw new Error(); }
     catch { localError = 'Suche konnte nicht gestartet werden.'; }
@@ -196,7 +198,8 @@
       const response = await fetch('/owner/airdrop/live', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
       if (response.status === 404) {
         live.textContent = 'AirDrop ist auf Windows noch nicht verfügbar. Die Diagnose bleibt nutzbar.';
-        el('airdrop-help').hidden = false;
+        discoveryHint.update(false, 0);
+        el('airdrop-help').hidden = true;
         unavailable = true;
         return;
       }

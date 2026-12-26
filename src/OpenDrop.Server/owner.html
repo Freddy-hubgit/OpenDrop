@@ -6,6 +6,7 @@
   <title>OpenDrop</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
+  <script src="/discovery-hints.js" defer></script>
   <script src="/dashboard.js" defer></script>
   <script src="/settings.js" defer></script>
   <script src="/owner.js" defer></script>
@@ -116,6 +117,14 @@
           </header>
           <p id="discovery-status" role="status">Ausgeschaltet · aktiviere OpenDrop für die Suche.</p>
           <ul id="nearby-devices" class="device-list"></ul>
+          <aside id="opendrop-hint" class="discovery-hint" aria-labelledby="opendrop-hint-heading" hidden>
+            <h3 id="opendrop-hint-heading">Keine Geräte gefunden?</h3>
+            <ol>
+              <li>Verbinde beide Geräte mit demselben WLAN.</li>
+              <li>Öffne OpenDrop und aktiviere die Sichtbarkeit auf beiden Geräten.</li>
+              <li>Klicke auf <strong>Aktualisieren</strong>.</li>
+            </ol>
+          </aside>
           <form id="connect-peer" hidden>
             <label for="peer-invite">Einladung von <span id="peer-name"></span></label>
             <input id="peer-invite" type="url" required placeholder="HTTPS-Einladungslink">
@@ -126,7 +135,7 @@
         </section>
         <section class="card nearby-card" aria-labelledby="quick-share-nearby-heading">
           <header class="protocol-header">
-            <div class="protocol-title"><div><h2 id="quick-share-nearby-heading">Quick Share</h2><p>Android und kompatible Geräte · unabhängig von OpenDrop</p></div></div>
+            <div class="protocol-title"><div><h2 id="quick-share-nearby-heading">Quick Share</h2><p>Android und kompatible Geräte</p></div></div>
             <div class="protocol-actions">
               <button id="quick-share-toggle" class="protocol-toggle" type="button" aria-pressed="false" disabled>Aktivieren</button>
               <button id="quick-share-refresh" type="button" disabled>Aktualisieren</button>
@@ -143,14 +152,6 @@
               <p id="quick-share-send-pin" hidden><span>PIN</span> <strong></strong></p>
               <p id="quick-share-send-state" role="status"></p>
             </div>
-            <aside id="quick-share-hint" aria-labelledby="quick-share-hint-heading" hidden>
-              <h3 id="quick-share-hint-heading">So findest du dein Handy</h3>
-              <ol>
-                <li>Verbinde Laptop und Handy mit demselben WLAN.</li>
-                <li>Öffne am entsperrten Handy <strong>Quick Share → Empfangen</strong> und lass die Seite geöffnet.</li>
-                <li>Klicke hier auf <strong>Aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
-              </ol>
-            </aside>
             <p id="quick-share-refresh-state" role="status"></p>
             <ul id="quick-share-peers" class="device-list"></ul>
             <details id="quick-share-unnamed" hidden>
@@ -158,6 +159,14 @@
               <p>Die Kurzkennung hilft beim Vergleichen innerhalb dieser Suche.</p>
               <ul id="quick-share-unnamed-peers" class="device-list"></ul>
             </details>
+            <aside id="quick-share-hint" class="discovery-hint" aria-labelledby="quick-share-hint-heading" hidden>
+              <h3 id="quick-share-hint-heading">Keine Geräte gefunden?</h3>
+              <ol>
+                <li>Verbinde Laptop und Handy mit demselben WLAN.</li>
+                <li>Öffne am entsperrten Handy <strong>Quick Share → Empfangen</strong> und lass die Seite geöffnet.</li>
+                <li>Klicke hier auf <strong>Aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
+              </ol>
+            </aside>
           </div>
         </section>
         <section class="card nearby-card" aria-labelledby="airdrop-nearby-heading">
@@ -177,9 +186,17 @@
           <ul id="airdrop-peers" class="device-list"></ul>
           <div class="actions" id="airdrop-help" hidden>
             <button type="button" id="airdrop-auto-channel" hidden>WLAN-Wechsel erneut versuchen</button>
-            <button type="button" id="airdrop-go-diagnosis">Diagnose öffnen</button>
-            <p id="airdrop-channel-hint" hidden>Beim Aktivieren wechselt OpenDrop bei Bedarf den WLAN-Kanal. Die Verbindung kann kurz unterbrochen werden. Es wird nur dein aktuelles WLAN verwendet.</p>
           </div>
+          <aside id="airdrop-hint" class="discovery-hint" aria-labelledby="airdrop-hint-heading" hidden>
+            <h3 id="airdrop-hint-heading">Keine Geräte gefunden?</h3>
+            <ol>
+              <li>Aktiviere WLAN und Bluetooth auf dem Apple-Gerät und entsperre es.</li>
+              <li>Öffne AirDrop und stelle den Empfang vorübergehend auf „Für jeden“.</li>
+              <li>Klicke auf <strong>Aktualisieren</strong>.</li>
+            </ol>
+            <p>Prüfe bei weiterhin erfolgloser Suche den WLAN-Adapter und den Kanal in der Diagnose.</p>
+            <div class="actions"><button type="button" id="airdrop-go-diagnosis">Diagnose öffnen</button></div>
+          </aside>
         </section>
 
         </div>

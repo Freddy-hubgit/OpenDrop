@@ -18,6 +18,7 @@ const friendsStatus = document.querySelector('#friends-status');
 let previousFriends;
 const discoveryStatus = document.querySelector('#discovery-status');
 const devices = document.querySelector('#nearby-devices');
+const openDropHint = createDiscoveryHint(document.querySelector('#opendrop-hint'));
 const connect = document.querySelector('#connect-peer');
 const inviteInput = document.querySelector('#peer-invite');
 const connectStatus = document.querySelector('#connect-status');
@@ -107,6 +108,7 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
     selected = null;
     connect.hidden = true;
   }
+  openDropHint.update(active || friendsActive, peers.length);
   const key = JSON.stringify(peers.map(({ name, address, origin, pin, isFriend }) => [name, address, origin, pin, isFriend]));
   if (previous === key) return;
   previous = key;
@@ -152,24 +154,7 @@ let quickPeerSnapshot = '';
 
 const quickShareView = document.querySelector('#receive-view');
 const quickSharePanel = document.querySelector('#quick-share-send');
-const quickShareHint = document.querySelector('#quick-share-hint');
-let quickShareHintTimer;
-
-function updateQuickShareHint() {
-  clearTimeout(quickShareHintTimer);
-  const show = !quickShareView.hidden && !quickSharePanel.hidden && !document.hidden;
-  if (!show) {
-    quickShareHint.hidden = true;
-  } else if (quickShareHint.hidden) {
-    quickShareHintTimer = setTimeout(() => { quickShareHint.hidden = false; }, 10000);
-  }
-}
-
-const quickShareVisibility = new MutationObserver(updateQuickShareHint);
-for (const element of [quickShareView, quickSharePanel])
-  quickShareVisibility.observe(element, { attributeFilter: ['hidden'] });
-document.addEventListener('visibilitychange', updateQuickShareHint);
-updateQuickShareHint();
+const quickShareHint = createDiscoveryHint(document.querySelector('#quick-share-hint'));
 
 const quickRefresh = document.querySelector('#quick-share-refresh');
 const quickRefreshState = document.querySelector('#quick-share-refresh-state');
@@ -231,11 +216,12 @@ function updateQuickListStatus() {
   } else {
     quickRefreshState.textContent = quickPeers.length
       ? 'Kein Gerät mit öffentlichem Namen gefunden.'
-      : 'Noch keine Geräte gefunden. Öffne am Handy „Empfangen“.';
+      : 'Suche nach Quick-Share-Geräten …';
   }
 }
 
 quickRefresh.addEventListener('click', async () => {
+  quickShareHint.restart();
   quickBrowserError = '';
   refreshingQuickShare = true;
   quickRefresh.disabled = true;
@@ -332,6 +318,7 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend, fastIn
   fastInitiation = browserSend && typeof fastState === 'string' ? fastState : 'unsupported';
   quickShareReady = !hidden && status === 'Im WLAN angekündigt';
   syncFastSearchView();
+  quickShareHint.update(!hidden && status !== 'Aus', peers.length);
   if (hidden) { quickRefresh.disabled = true; return; }
   const busy = quickBrowserUploading || sending?.state === 'connecting' || sending?.state === 'pin';
   quickPeers = peers;
@@ -403,7 +390,10 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend, fastIn
 async function fetchPeers(options) {
   try {
     const quickResponse = await fetch('/owner/quick-share', options);
-    if (quickResponse.status === 404) document.querySelector('#quick-share-status').textContent = 'Auf diesem System nicht verfügbar.';
+    if (quickResponse.status === 404) {
+      quickShareHint.update(false, 0);
+      document.querySelector('#quick-share-status').textContent = 'Auf diesem System nicht verfügbar.';
+    }
     if (quickResponse.ok) {
       const data = await quickResponse.json();
       if (!quickShareChanging) renderQuickShare(data);
@@ -422,6 +412,7 @@ async function fetchOpenDropPeers(options) {
 
 const openDropRefresh = document.querySelector('#opendrop-refresh');
 openDropRefresh.addEventListener('click', async () => {
+  openDropHint.restart();
   openDropRefresh.disabled = true;
   const current = ++generation;
   try {
