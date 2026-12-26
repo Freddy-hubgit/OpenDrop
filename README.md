@@ -170,15 +170,15 @@ Die Schaltfläche **WLAN-Adapter prüfen** auf der Empfangsseite listet die von 
 
 Unter **Empfangen → Online-Transfer** verbindet sich ein Handy mit OpenDrop unter Linux oder Windows. Der QR-Code wird erst nach dem Start einer Online-Einladung angezeigt. Lokale Einladungslinks bleiben unter Geräte in der Nähe verfügbar. Die Handyseite wird von GitHub Pages geladen. Beide Geräte brauchen Internet. Die vorhandene OpenDrop-Gerätesuche im WLAN wird dabei weiter lokal ausgeführt.
 
-Eine Einladung ist 30 Minuten gültig und erlaubt eine Datei bis 16 MiB pro Richtung. Der Browser verschlüsselt Dateiname und Datei mit AES-GCM. Der Schlüssel steckt nur im QR-Code und verbleibt nach dem Scannen im Browser-Tab. Lass die Seite bis zum Abschluss offen. Der Empfänger ruft die Datei ab und speichert sie. In der Desktop-App wird die Datei im festgelegten Empfangsordner gespeichert, bevor die Online-Kopie gelöscht wird. Das Ablaufdatum begrenzt die Verfügbarkeit; übrig gebliebene Dateien werden über einen geplanten Löschauftrag entfernt.
+Eine Einladung ist 30 Minuten gültig und erlaubt eine Datei bis knapp 50 MB pro Richtung (bei älteren Relays weiterhin 16 MiB). Der Browser verschlüsselt Dateiname und Datei mit AES-GCM. Der Schlüssel steckt nur im QR-Code und verbleibt nach dem Scannen im Browser-Tab. Lass die Seite bis zum Abschluss offen. Der Empfänger ruft die Datei ab und speichert sie. In der Desktop-App wird die Datei im festgelegten Empfangsordner gespeichert, bevor die Online-Kopie gelöscht wird. Das Ablaufdatum begrenzt die Verfügbarkeit; übrig gebliebene Dateien werden über einen geplanten Löschauftrag entfernt.
 
 ### Supabase als privater Speicher
 
-Der Supabase-Dienst liegt unter `supabase/functions/opendrop-relay`. Seine Sitzungstabelle wird durch die Migration unter `supabase/migrations` angelegt. Der private Bucket `opendrop-private-transfers` akzeptiert ausschließlich `application/octet-stream` bis 16781312 Byte. Für die Dateien und die Sitzungstabelle werden keine öffentlichen Zugriffsrichtlinien benötigt.
+Der Supabase-Dienst liegt unter `supabase/functions/opendrop-relay`. Seine Sitzungstabelle wird durch die Migration unter `supabase/migrations` angelegt. Der private Bucket `opendrop-private-transfers` akzeptiert ausschließlich `application/octet-stream` bis 50000000 Byte (Bucket-Limit muss einmalig in Supabase Storage angepasst werden). Für die Dateien und die Sitzungstabelle werden keine öffentlichen Zugriffsrichtlinien benötigt.
 
 Die Edge Function verwendet `OPENDROP_ADMIN_KEY` zum Erstellen von Sitzungen und `OPENDROP_CLEANUP_KEY` für die automatische Bereinigung. Beide Schlüssel bestehen jeweils aus 32 zufälligen Bytes in Kleinbuchstaben-Hexdarstellung. Der Cron-Job ruft `/cleanup` mit dem separaten Bereinigungsschlüssel aus Supabase Vault auf. Die App akzeptiert die Edge-Function-URL `https://<projekt>.supabase.co/functions/v1/opendrop-relay` als Relay-URL.
 
-Für die Windows-App kann die Relay-Konfiguration alternativ in `%LOCALAPPDATA%\OpenDropWindows\online-relay.dpapi` liegen. Die Datei enthält ein mit Windows DPAPI (CurrentUser) geschütztes UTF-8-JSON-Objekt mit `url` und `adminKey`. Die Konfiguration bleibt damit beim Update erhalten. Die App bietet unter Empfangen eine lokale Einrichtung mit Relay-Adresse und Admin-Schlüssel. Linux speichert die Konfiguration außerhalb der Programminstallation in `~/.local/share/opendrop/online-relay.json` mit Dateirechten 0600; unter Windows bleibt DPAPI aktiv. Der Schlüssel wird nicht per Status-API ausgegeben. Startparameter haben Vorrang. Verwende den bereits eingerichteten Relay-Dienst; ein neuer Dienst wird durch diese Einstellung nicht bereitgestellt.
+Für die Windows-App kann die Relay-Konfiguration alternativ in `%LOCALAPPDATA%\OpenDropWindows\online-relay.dpapi` liegen. Die Datei enthält ein mit Windows DPAPI (CurrentUser) geschütztes UTF-8-JSON-Objekt mit `url` und `adminKey`. Die Konfiguration bleibt damit beim Update erhalten. Die App bietet unter Empfangen eine lokale Einrichtung mit Relay-Adresse und Admin-Schlüssel. Linux speichert die Konfiguration außerhalb der Programminstallation in `~/.local/share/opendrop/online-relay.json` mit Dateirechten 0600; unter Windows bleibt DPAPI aktiv. Der Schlüssel wird nicht per Status-API ausgegeben. Startparameter haben Vorrang. Ohne eigene Konfiguration nutzt die App den öffentlichen OpenDrop-Relay automatisch. Der Admin-Schlüssel bleibt serverseitig. Für die Aktivierung muss die Migration `20261226000100_opendrop_public_sessions.sql` ausgeführt, die aktualisierte Edge Function bereitgestellt und das Secret `OPENDROP_PUBLIC_SESSIONS=true` gesetzt werden. Anfragen verwenden individuelle, zufällige Sitzungstokens; die SQL-Funktion begrenzt öffentliche Sitzungen auf vier reservierte Sitzungen, zwölf neue in 24 Stunden und 100 in 30 Tagen. Auch abgelaufene, noch nicht bereinigte Sitzungen belegen bis zur Bereinigung einen Platz. Ein eigener Relay bleibt optional verfügbar.
 
 ### Cloudflare R2 als Alternative
 
@@ -208,3 +208,14 @@ try {
 ```
 
 Im Worker ist für die Windows-App standardmäßig Port 5180 freigegeben. Bei einem anderen Port muss `DESKTOP_ORIGIN` in der Worker-Konfiguration angepasst werden.
+
+
+### Linux-Desktop-Startprogramm
+Das Paket enthält `linux-desktop.py`. Ein vorhandener Starter, der genau auf
+`~/OpenDrop/tools/linux-desktop.py` verweist, wird beim Start einer verwalteten
+Installation auf den mitgelieferten Launcher umgestellt. Die Python-Umgebung
+mit PySide6 bleibt erhalten. Bei einem regulären Serverende nach erfolgreichem
+Start schließt der Launcher das Fenster, bei einem Fehler bleibt die Diagnose
+sichtbar. Bei einer erstmaligen Installation in `~/.local/share/opendrop/dev-server`
+kann die Verknüpfung aus einer Python-Umgebung mit PySide6 erstellt werden:
+`python ~/.local/share/opendrop/dev-server/update-linux.py --install-desktop`.

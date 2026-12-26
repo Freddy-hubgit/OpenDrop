@@ -6,6 +6,7 @@ using QRCoder;
 
 internal sealed partial class OnlineTransfer
 {
+    private const string DefaultRelay = "https://ngdvrtmkcxtapjpqpuoh.supabase.co/functions/v1/opendrop-relay";
     private const string PhonePage = "https://freddy-hubgit.github.io/OpenDrop/";
     private volatile LocalConfiguration? configuration;
     private readonly bool configurationLocked;
@@ -42,12 +43,16 @@ internal sealed partial class OnlineTransfer
         return new(uri.GetLeftPart(UriPartial.Path).TrimEnd('/'), key);
     }
 
-    public string? Origin => configuration?.Url is { } url ? new Uri(url).GetLeftPart(UriPartial.Authority) : null;
+    private LocalConfiguration? EffectiveConfiguration => configuration ??
+        (configurationLocked ? null : new LocalConfiguration(DefaultRelay, null));
+
+    public string? Origin => EffectiveConfiguration?.Url is { } url ? new Uri(url).GetLeftPart(UriPartial.Authority) : null;
 
     public object Snapshot()
     {
-        var current = configuration;
-        return new { configured = current is not null, locked = configurationLocked, url = current?.Url };
+        var current = EffectiveConfiguration;
+        return new { configured = current is not null, locked = configurationLocked,
+            automatic = current is { AdminKey: null }, url = current?.Url };
     }
 
     private LocalConfiguration? ReadLocalConfiguration()
@@ -116,15 +121,20 @@ internal sealed partial class OnlineTransfer
 
     public async Task<IResult> CreateAsync(CancellationToken cancellation)
     {
-        var current = configuration;
+        var current = EffectiveConfiguration;
         if (current?.Url is not { } BaseUrl)
             return Results.Problem("Der Online-Dienst wurde für diese OpenDrop-Installation noch nicht eingerichtet.", statusCode: 503);
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/sessions");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", current.AdminKey);
+            var automatic = current.AdminKey is null;
+            using var request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + (automatic ? "/sessions/public" : "/sessions"));
+            if (!automatic) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", current.AdminKey);
             using var response = await Client.SendAsync(request, cancellation);
+            if (automatic && response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                return Results.Problem("Das Kontingent für Online-Einladungen ist momentan ausgeschöpft. Bitte versuche es später erneut.", statusCode: 429);
+            if (automatic && response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable)
+                return Results.Problem("Der automatische Online-Dienst ist momentan nicht verfügbar.", statusCode: 503);
             if (!response.IsSuccessStatusCode)
                 return Results.Problem("Der Online-Dienst konnte keine Einladung erstellen.", statusCode: 502);
 

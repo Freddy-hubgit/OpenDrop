@@ -25,6 +25,7 @@ internal sealed class LinuxAppUpdater
             : "Diese Installation unterstützt keine App-Updates. Verwende den Konsolen-Updater.";
         if (managed)
         {
+            TryRefreshDesktop();
             try
             {
                 var last = Path.Combine(root, "last-update.json");
@@ -37,6 +38,18 @@ internal sealed class LinuxAppUpdater
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
         }
+    }
+
+    private static void TryRefreshDesktop()
+    {
+        try
+        {
+            var start = new ProcessStartInfo("python3") { UseShellExecute = false };
+            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "update-linux.py"));
+            start.ArgumentList.Add("--refresh-desktop");
+            using var process = Process.Start(start);
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { }
     }
 
     private static bool PythonAvailable()
@@ -159,3 +172,4 @@ internal sealed class LinuxAppUpdater
         }
     }
 }
+

@@ -48,6 +48,8 @@ managed="$tmp/home/.local/share/opendrop/dev-server"
 mkdir -p "$managed"
 cp -a "$(dirname "$app")/." "$managed/"
 [[ -f "$managed/update-linux.py" ]]
+[[ -f "$managed/linux-desktop.py" ]]
+python -m py_compile "$managed/linux-desktop.py"
 HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" "$managed/OpenDrop.Server" --OpenDrop:Port=5198 --OpenDrop:FriendDirectory="$tmp/config" >"$tmp/managed-server.log" 2>&1 &
 pid=$!
 for i in {1..60}; do
@@ -77,7 +79,7 @@ assert 'id="online-qr"' in receive
 assert 'id="qr"' not in receive
 assert 'href="/online.html"' not in html
 PYHTML
-curl -fsS "$url/owner/online/config" | python -c 'import json,sys; assert not json.load(sys.stdin)["configured"]'
+curl -fsS "$url/owner/online/config" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["configured"] and d["automatic"] and d["url"] == "https://ngdvrtmkcxtapjpqpuoh.supabase.co/functions/v1/opendrop-relay"'
 config=$(python -c 'import json; print(json.dumps({"url":"https://example.invalid/functions/v1/opendrop-relay","adminKey":"a"*64}))')
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$config" "$url/owner/online/config")" == 404 ]]
 curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data "$config" "$url/owner/online/config" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["configured"] and "adminKey" not in d'

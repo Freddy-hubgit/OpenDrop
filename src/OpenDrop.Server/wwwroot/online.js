@@ -1,6 +1,7 @@
 const inline = Boolean(document.getElementById('online-transfer-panel'));
 const get = id => document.getElementById(inline ? 'online-' + id : id);
-const maxFile = 16 * 1024 * 1024;
+const legacyMaxFile = 16 * 1024 * 1024;
+const maxFile = 50_000_000 - 1054;
 const tokenPattern = /^[a-f0-9]{64}$/;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -45,7 +46,7 @@ async function start({ relay, id, token, secret, expiresAt }, role) {
     throw new Error('Ungültige oder abgelaufene Einladung.');
   }
   key = await crypto.subtle.importKey('raw', bytes(secret), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  session = { baseUrl: endpoint.href.replace(/\/$/, ''), id, token, role, expiresAt };
+  session = { baseUrl: endpoint.href.replace(/\/$/, ''), id, token, role, expiresAt, maxFileBytes: legacyMaxFile };
   get('status').textContent = 'Einladung gültig bis ' + new Date(expiresAt).toLocaleTimeString('de-DE', {
     hour: '2-digit', minute: '2-digit'
   }) + '.';
@@ -57,7 +58,7 @@ function request(path, method = 'GET', body) {
   const headers = { Authorization: 'Bearer ' + session.token };
   if (body) headers['Content-Type'] = 'application/octet-stream';
   return fetch(session.baseUrl + '/sessions/' + session.id + '/' + path, {
-    method, headers, body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(60000)
+    method, headers, body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(path === "status" ? 15000 : 120000)
   });
 }
 
@@ -75,6 +76,8 @@ async function poll() {
     const response = await request('status');
     if (!response.ok) throw new Error();
     const status = await response.json();
+    session.maxFileBytes = Number.isSafeInteger(status.maxFileBytes) && status.maxFileBytes > 0
+      ? Math.min(maxFile, status.maxFileBytes) : legacyMaxFile;
     get('send-button').disabled = sending || status.outgoing !== 'empty';
     if (status.outgoing === 'ready') get('send-status').textContent = 'Gesendet. Warte auf den Empfänger.';
     if (status.outgoing === 'failed') get('send-status').textContent = 'Der Upload ist fehlgeschlagen. Erstelle eine neue Einladung.';
@@ -98,8 +101,9 @@ get('send').addEventListener('submit', async event => {
   event.preventDefault();
   const file = get('file').files[0];
   if (!session || sending || !file) return;
-  if (file.size > maxFile) {
-    get('send-status').textContent = 'Die Datei ist größer als 16 MiB.';
+  if (file.size > session.maxFileBytes) {
+    get('send-status').textContent = 'Datei zu groß. Aktuelles Limit: ' +
+      (session.maxFileBytes / 1_000_000).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' MB.';
     return;
   }
   const name = encoder.encode(file.name);
@@ -141,7 +145,7 @@ get('receive').addEventListener('click', async () => {
     const response = await request('incoming');
     if (!response.ok) throw new Error();
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.length < 31 || data.length > maxFile + 4096) throw new Error();
+    if (data.length < 31 || data.length > Math.min(50_000_000, session.maxFileBytes + 4096)) throw new Error();
     const sender = session.role === 'desktop' ? 'phone' : 'desktop';
     const clear = await crypto.subtle.decrypt({
       name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: authenticatedContext(sender)
@@ -154,6 +158,7 @@ get('receive').addEventListener('click', async () => {
     const safeName = (inline ? filename.slice(0, 120).replace(/[. ]+$/, '') : filename) || 'OpenDrop-Datei';
     const name = safeName !== '.' && safeName !== '..' ? safeName : 'OpenDrop-Datei';
     const payload = clear.slice(2 + length);
+    if (payload.byteLength > session.maxFileBytes) throw new Error();
     if (inline) receivedPayload = payload;
     else {
       save.download = name;
@@ -233,7 +238,7 @@ async function configureInline() {
     panel.open = !config.configured;
     get('create').hidden = !config.configured;
     get('status').textContent = config.configured
-      ? 'Online-Dienst eingerichtet. Starte eine Einladung.'
+      ? (config.automatic ? 'Online-Dienst automatisch ausgewählt. Starte eine Einladung.' : 'Online-Dienst eingerichtet. Starte eine Einladung.')
       : config.locked ? 'Die beim Start vorgegebene Relay-Konfiguration ist ungültig.'
         : 'Richte deinen vorhandenen Online-Dienst ein.';
     form.addEventListener('submit', async event => {

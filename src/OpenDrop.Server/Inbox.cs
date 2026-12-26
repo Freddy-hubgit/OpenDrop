@@ -54,7 +54,7 @@ internal sealed class Inbox
     public bool RecordOnline(string sessionId, string name, long bytes, bool isOutgoing)
     {
         if (!Guid.TryParseExact(sessionId, "N", out var session) || !IsValidNameForStorage(name) ||
-            name.Length > 255 || name.Any(char.IsControl) || bytes is < 0 or > 16L * 1024 * 1024)
+            name.Length > 255 || name.Any(char.IsControl) || bytes is < 0 or > 49_998_946L)
             return false;
 
         var transfer = Encoding.ASCII.GetBytes($"online/{session:N}/{(isOutgoing ? "sent" : "received")}");

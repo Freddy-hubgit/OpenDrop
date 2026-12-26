@@ -1,5 +1,8 @@
 const ttlMs = 30 * 60 * 1000;
-const maxCiphertext = 16 * 1024 * 1024 + 4096;
+// Free-plan storage limit is 50 MB including the encrypted envelope.
+// Envelope: 12-byte IV + 16-byte GCM tag + 2-byte length + up to 1024 bytes filename.
+const maxCiphertext = 50_000_000;
+const maxFileBytes = maxCiphertext - 1054;
 const tokenPattern = /^[a-f0-9]{64}$/;
 const pagesOrigin = "https://freddy-hubgit.github.io";
 const desktopOrigin = "http://127.0.0.1:5180";
@@ -9,6 +12,7 @@ const endpoint = Deno.env.get("SUPABASE_URL");
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const adminKey = Deno.env.get("OPENDROP_ADMIN_KEY");
 const cleanupKey = Deno.env.get("OPENDROP_CLEANUP_KEY");
+const publicSessions = Deno.env.get("OPENDROP_PUBLIC_SESSIONS") === "true";
 const encoder = new TextEncoder();
 const empty = (status: number) => new Response(null, { status });
 const hex = (bytes: Uint8Array) => Array.from(bytes, v => v.toString(16).padStart(2, "0")).join("");
@@ -28,7 +32,7 @@ async function service(path: string, method = "GET", body?: unknown, binary = fa
   if (method === "PATCH") headers.set("Prefer", "return=representation");
   return await fetch(endpoint + path, {
     method, headers, body: body === undefined ? undefined : binary ? body as Uint8Array : JSON.stringify(body),
-    redirect: "error", signal: AbortSignal.timeout(20000)
+    redirect: "error", signal: AbortSignal.timeout(binary || path.startsWith("/storage/v1/object/") ? 120000 : 20000)
   });
 }
 
@@ -41,28 +45,30 @@ async function checked(response: Promise<Response>) {
 async function boundedBody(request: Request) {
   if (!request.body) return null;
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  // One bounded buffer instead of holding both all input chunks and a copy.
   let length = 0;
+  let result: Uint8Array | undefined;
   try {
+    const declared = request.headers.get("Content-Length");
+    const capacity = declared === null ? maxCiphertext : Number(declared);
+    if (!Number.isSafeInteger(capacity) || capacity < 31 || capacity > maxCiphertext) {
+      await reader.cancel();
+      return null;
+    }
+    result = new Uint8Array(capacity);
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      length += value.byteLength;
-      if (length > maxCiphertext) {
+      if (length + value.byteLength > capacity) {
         await reader.cancel();
         return null;
       }
-      chunks.push(value);
+      result.set(value, length);
+      length += value.byteLength;
     }
+    if (length < 31 || (declared !== null && length !== capacity)) return null;
+    return result.subarray(0, length);
   } finally { reader.releaseLock(); }
-  if (length < 31) return null;
-  const result = new Uint8Array(length);
-  let index = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, index);
-    index += chunk.byteLength;
-  }
-  return result;
 }
 
 async function removeObjects(prefixes: string[]) {
@@ -100,6 +106,23 @@ async function dispatch(request: Request, path: string, origin: string | null) {
     return Response.json({ id, desktop, phone, expiresAt }, { status: 201 });
   }
 
+  if (path === "/sessions/public" && request.method === "POST") {
+    // Native desktop requests require no shared secret. Browser origins are
+    // rejected here; this is not authentication (arbitrary HTTP clients can
+    // still call this endpoint), so the database must enforce global quotas.
+    if (!publicSessions) return empty(503);
+    if (origin || token || (request.body !== null && request.headers.get("Content-Length") !== "0")) return empty(403);
+    const id = crypto.randomUUID().replaceAll("-", "");
+    const desktop = randomToken(), phone = randomToken();
+    const result = await (await checked(service("/rest/v1/rpc/opendrop_create_public_session", "POST", {
+      p_id: id, p_desktop_hash: await hash(desktop), p_phone_hash: await hash(phone)
+    }))).json();
+    if (result === null) return new Response(null, { status: 429, headers: { "Retry-After": "1800" } });
+    if (!Number.isSafeInteger(result?.expiresAt) || result.expiresAt <= Date.now() ||
+        result.expiresAt > Date.now() + ttlMs + 60000) return empty(503);
+    return Response.json({ id, desktop, phone, expiresAt: result.expiresAt }, { status: 201 });
+  }
+
   const route = /^\/sessions\/([a-f0-9]{32})\/(outgoing|incoming|status)$/.exec(path);
   if (!route) return empty(404);
   if (!tokenPattern.test(token)) return empty(401);
@@ -115,7 +138,7 @@ async function dispatch(request: Request, path: string, origin: string | null) {
   const sendState = role + "_state", receiveState = other + "_state";
 
   if (action === "status" && request.method === "GET")
-    return Response.json({ outgoing: row[sendState], incoming: row[receiveState] });
+    return Response.json({ outgoing: row[sendState], incoming: row[receiveState], maxFileBytes });
   if (action === "outgoing" && request.method === "PUT") {
     if (request.headers.get("Content-Type") !== "application/octet-stream") return empty(415);
     if (row[sendState] !== "empty") return empty(409);
@@ -173,3 +196,4 @@ Deno.serve(async request => {
     return new Response(null, { status: 503, headers });
   }
 });
+

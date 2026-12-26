@@ -31,10 +31,10 @@
         <h1 id="receive-heading" tabindex="-1">Dateien empfangen</h1>
         <section id="online-transfer-panel" class="card" aria-labelledby="online-heading">
           <h2 id="online-heading">Online-Transfer</h2>
-          <p>Übertrage Dateien auch außerhalb deines WLANs. Ende-zu-Ende verschlüsselt, bis 16 MiB pro Richtung.</p>
+          <p>Übertrage Dateien auch außerhalb deines WLANs. Ende-zu-Ende verschlüsselt, bis ca. 50 MB (je nach Dienst) pro Richtung.</p>
           <p id="online-status" role="status">Online-Dienst wird geprüft …</p>
           <details id="online-configuration" class="online-configuration" hidden>
-            <summary>Online-Dienst einrichten</summary>
+            <summary>Eigenen Online-Dienst verwenden (optional)</summary>
             <form id="online-config-form">
               <label for="online-relay-url">Relay-Adresse</label>
               <input id="online-relay-url" type="url" required placeholder="https://…/functions/v1/opendrop-relay" autocomplete="off" maxlength="2048">
@@ -68,7 +68,7 @@
             <div>
               <h2>Datei senden</h2>
               <form id="online-send">
-                <label for="online-file">Datei bis 16 MiB</label>
+                <label for="online-file">Datei bis ca. 50 MB (je nach Dienst)</label>
                 <input id="online-file" type="file" required>
                 <button id="online-send-button" type="submit">Verschlüsselt senden</button>
               </form>

@@ -18,6 +18,24 @@ spec.loader.exec_module(updater)
 
 
 class Tests(unittest.TestCase):
+    def test_refresh_known_desktop(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            shortcut = home / ".local/share/applications/opendrop.desktop"
+            launcher = home / ".local/share/opendrop/dev-server/linux-desktop.py"
+            shortcut.parent.mkdir(parents=True)
+            launcher.parent.mkdir(parents=True)
+            launcher.touch()
+            shortcut.write_text(f'[Desktop Entry]\nName=OpenDrop\nExec="{sys.executable}" "{home}/OpenDrop/tools/linux-desktop.py"\nTerminal=false\n')
+            with patch.object(updater.Path, "home", return_value=home):
+                self.assertTrue(updater.refresh_desktop())
+                self.assertIn(str(launcher), shortcut.read_text())
+                self.assertIn("Terminal=false", shortcut.read_text())
+                self.assertFalse(updater.refresh_desktop())
+                shortcut.write_text("Exec=/usr/bin/other\n")
+                self.assertFalse(updater.refresh_desktop())
+                self.assertEqual(shortcut.read_text(), "Exec=/usr/bin/other\n")
+
     def test_select_linux_only(self):
         manifest = {"tag_name": "v1.7.9", "assets": [
             {"name": "OpenDrop-Windows-win-x64.zip", "digest": "sha256:" + "a" * 64, "size": 20}
@@ -175,3 +193,4 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

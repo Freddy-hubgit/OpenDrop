@@ -322,7 +322,7 @@ app.MapPost("/owner/online/session", (Func<HttpContext, Task<IResult>>)(context 
 app.MapPost("/owner/online/save", async (HttpContext context) =>
 {
     if (!IsOwnerAction(context)) return Results.NotFound();
-    const long maxOnline = 16L * 1024 * 1024;
+    const long maxOnline = 49_998_946L;
     var request = context.Request;
     var names = request.Query["name"];
     var sessions = request.Query["sessionId"];

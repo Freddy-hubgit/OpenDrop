@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import shlex
 import stat
 import subprocess
 import sys
@@ -265,7 +266,70 @@ def wait_until_stopped(directory, pid, timeout=60):
     raise RuntimeError("OpenDrop wurde nicht vollständig beendet. Alte Version bleibt erhalten.")
 
 
+def desktop_exec_arg(value):
+    # Desktop Exec arguments require double-quote escaping, not shell quoting.
+    value = str(value)
+    if any(c in value for c in "\r\n\0%"):
+        raise ValueError("Nicht unterstützter Pfad in der Desktop-Verknüpfung.")
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$').replace('`', '\\`') + '"'
+
+
+def refresh_desktop():
+    """Migrate only the known legacy OpenDrop shortcut, preserving the user's Python environment."""
+    home = Path.home()
+    shortcut = home / ".local/share/applications/opendrop.desktop"
+    launcher = home / ".local/share/opendrop/dev-server/linux-desktop.py"
+    if not launcher.is_file() or not shortcut.is_file() or shortcut.is_symlink():
+        return False
+    old = shortcut.read_text()
+    lines = old.splitlines(keepends=True)
+    matches = [i for i, line in enumerate(lines) if line.startswith("Exec=")]
+    if len(matches) != 1:
+        return False
+    i = matches[0]
+    args = shlex.split(lines[i][5:].strip())
+    if len(args) != 2 or Path(args[1]) != home / "OpenDrop/tools/linux-desktop.py":
+        return False
+    python = Path(args[0])
+    if not python.is_absolute() or not python.is_file():
+        return False
+    lines[i] = "Exec=" + desktop_exec_arg(python) + " " + desktop_exec_arg(launcher) + "\n"
+    temporary = shortcut.with_name(shortcut.name + ".part")
+    with temporary.open("x") as out:
+        out.write("".join(lines))
+    temporary.replace(shortcut)
+    return True
+
+
+def install_desktop():
+    """Create the standard per-user shortcut from an environment with PySide6 installed."""
+    import importlib.util
+    if importlib.util.find_spec("PySide6") is None or importlib.util.find_spec("PySide6.QtWebEngineWidgets") is None:
+        raise RuntimeError("Installiere PySide6 in der Python-Umgebung des Launchers.")
+    home = Path.home()
+    launcher = home / ".local/share/opendrop/dev-server/linux-desktop.py"
+    if not launcher.is_file():
+        raise RuntimeError("OpenDrop muss zuerst installiert werden.")
+    shortcut = home / ".local/share/applications/opendrop.desktop"
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
+    if shortcut.exists():
+        if refresh_desktop():
+            return 0
+        raise RuntimeError("Eine OpenDrop-Verknüpfung existiert bereits; sie bleibt unverändert.")
+    icon = home / ".local/share/icons/hicolor/256x256/apps/opendrop.png"
+    icon_value = str(icon) if icon.is_file() else "folder-download"
+    with shortcut.open("x") as out:
+        out.write("[Desktop Entry]\nType=Application\nName=OpenDrop\nExec=" +
+                  desktop_exec_arg(sys.executable) + " " + desktop_exec_arg(launcher) +
+                  "\nIcon=" + icon_value + "\nTerminal=false\nCategories=Network;\n")
+    return 0
+
+
 def restart_desktop():
+    try:
+        refresh_desktop()
+    except (OSError, ValueError):
+        pass
     # Fixed, existing per-user desktop entry, confirmed by the owner.
     # GIO honors its Exec/Path/environment without shell interpolation.
     shortcut = Path.home() / ".local/share/applications/opendrop.desktop"
@@ -349,7 +413,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true", help="Nach expliziter Bestätigung installieren")
     parser.add_argument("--app-job", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--refresh-desktop", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--install-desktop", action="store_true", help="OpenDrop-Verknüpfung erstellen (PySide6 erforderlich)")
     args = parser.parse_args()
+    if args.refresh_desktop or args.install_desktop:
+        if os.geteuid() == 0:
+            raise RuntimeError("Nicht als root bzw. mit sudo ausführen.")
+        if args.install_desktop:
+            return install_desktop()
+        refresh_desktop()
+        return 0
     if args.app_job is not None:
         return app_install(args.app_job)
     if os.geteuid() == 0:
@@ -403,3 +476,4 @@ if __name__ == "__main__":
             tarfile.TarError, subprocess.SubprocessError) as error:
         print(f"Update abgebrochen: {error}", file=sys.stderr)
         sys.exit(1)
+
