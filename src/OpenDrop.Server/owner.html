@@ -14,6 +14,7 @@
   <script src="/airdrop.js" defer></script>
   <script src="/requests.js" defer></script>
   <script type="module" src="/online.js"></script>
+  <script type="module" src="/offline.js"></script>
 </head>
 <body class="dashboard">
   <div class="workspace">
@@ -93,7 +94,28 @@
           </section>
         </section>
           <section id="local-transfer-panel" class="direct-panel" hidden aria-labelledby="local-transfer-heading">
-            <h3 id="local-transfer-heading">Lokaler Transfer</h3>
+            <h3 id="local-transfer-heading">Offline-Transfer</h3>
+            <section id="offline-feature" hidden>
+              <p>Direkt über einen temporären WLAN-Hotspot, ohne Internet und ohne Zertifikat. Bis 150 MB pro Datei.</p>
+              <p>Am Handy vorab einmal <a href="https://freddy-hubgit.github.io/OpenDrop/webrtc-offline/" target="_blank" rel="noopener noreferrer">die Offline-Seite öffnen</a> (mit Internet).</p>
+              <div class="actions"><button id="offline-start" type="button">Hotspot starten</button><button id="offline-stop" type="button" hidden>Hotspot beenden</button></div>
+              <p id="offline-status" role="status"></p>
+              <section id="offline-wifi-panel" hidden>
+                <h3>1. Mit WLAN verbinden</h3>
+                <div class="qr-tile"><img id="offline-wifi" width="224" height="224" alt="WLAN-Zugang"></div>
+                <p id="offline-ssid"></p><p>Mobilfunkdaten ausschalten und trotz fehlendem Internet verbunden bleiben.</p>
+                <h3>2. Einladung öffnen</h3>
+                <p id="offline-invite"></p><div class="qr-tile" id="offline-qr-tile" hidden><img id="offline-qr" width="224" height="224" alt="Dateiübertragung"></div>
+                <button id="offline-qr-toggle" type="button" hidden>QR-Code ausblenden</button>
+              </section>
+              <section id="offline-transfer" hidden>
+                <h3>Datei senden</h3><input id="offline-file" type="file"><button id="offline-sendFile" type="button" disabled>Datei senden</button>
+                <p id="offline-progress" role="status"></p><p><a id="offline-download" hidden></a></p>
+              </section>
+              <details><summary>Verbindungsprotokoll</summary><pre id="offline-log" aria-live="polite"></pre></details>
+              <hr>
+            </section>
+            <h3>Im bestehenden WLAN (HTTPS)</h3>
             <p>Übertragung im gleichen WLAN, ohne Internetdienst.</p>
             <div class="qr-tile" id="local-qr-tile" hidden><img id="local-qr" alt="Lokale OpenDrop-Einladung" width="224" height="224"></div>
             <p id="status" role="status">Einladung wird geladen …</p>
@@ -329,4 +351,5 @@
   </div>
 </body>
 </html>
+
 

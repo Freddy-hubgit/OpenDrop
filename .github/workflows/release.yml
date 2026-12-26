@@ -74,6 +74,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Test offline WebRTC protocol
+        run: node tests/test_offline_webrtc.mjs
       - name: Test public relay protocol and upload limit
         run: node tests/test_public_relay.mjs
       - name: Build and test Quick Share
@@ -98,7 +100,7 @@ jobs:
           path: OpenDrop-Linux-linux-x64.tar.gz
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.14-linux-offline-qr'
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.15-offline-hotspot'
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -120,7 +122,7 @@ jobs:
               with p.open("rb") as f:
                   digest = hashlib.file_digest(f, "sha256").hexdigest()
               assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
-          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.14"), "assets": assets}))
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.15"), "assets": assets}))
           PYTHON
       - name: Publish release
         env:
@@ -131,6 +133,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
           else
-            gh release create v1.8.14 --target c7a43252e1c17c2907926cad5ffcb18de33f2bd1 --title "OpenDrop 1.8.14" --notes "Lokales HTTPS und Offline-QR-Einladungen auch unter Linux, mit expliziter Zertifikatseinrichtung." "${assets[@]}"
+            gh release create v1.8.15 --target "$GITHUB_SHA" --title "OpenDrop 1.8.15" --notes "Verschlüsselter Offline-Direkttransfer über einen temporären Linux-Hotspot, bis 150 MB pro Datei, mit SHA-256-Prüfung. Windows behält den bisherigen LAN-Modus." "${assets[@]}"
           fi
+
 

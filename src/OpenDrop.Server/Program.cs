@@ -199,7 +199,10 @@ if (OperatingSystem.IsLinux())
         Path.Combine(friendDirectory, "airdrop-legacy.json"), sp.GetRequiredService<ILogger<LinuxAirDrop>>()));
     builder.Services.AddHostedService<LinuxAirDrop>(sp => sp.GetRequiredService<LinuxAirDrop>());
 }
+builder.Services.AddSingleton(sp => new OfflineHotspot(friendDirectory, sp.GetRequiredService<ILogger<OfflineHotspot>>()));
+builder.Services.AddHostedService<OfflineHotspot>(sp => sp.GetRequiredService<OfflineHotspot>());
 await using var app = builder.Build();
+var offline = app.Services.GetRequiredService<OfflineHotspot>();
 var linuxUpdater = OperatingSystem.IsLinux() ? new LinuxAppUpdater() : null;
 
 app.Use(async (context, next) =>
@@ -245,6 +248,36 @@ app.UseStaticFiles();
 app.MapGet("/owner", (HttpContext context) =>
     IsOwner(context) ? Results.File(Path.Combine(app.Environment.ContentRootPath, "owner.html"),
         "text/html; charset=utf-8") : Results.NotFound());
+app.MapGet("/owner/offline/status", (HttpContext context) => IsOwner(context) ? Results.Ok(offline.Snapshot()) : Results.NotFound());
+app.MapPost("/owner/offline/start", (HttpContext context) => IsOwnerAction(context)
+    ? offline.Begin(() => nearby.IsDiscoverable || uploadSlot.CurrentCount == 0 ||
+        app.Services.GetService<LinuxAirDrop>()?.IsActive == true || Directory.Exists("/sys/class/net/awdl0") ||
+        app.Services.GetService<QuickShareReceiver>() is { } qs && (qs.Status != "Ausgeschaltet" || qs.TransferInProgress))
+    : Task.FromResult(Results.NotFound()));
+app.MapPost("/owner/offline/stop", (HttpContext context) => IsOwnerAction(context) ? offline.End() : Task.FromResult(Results.NotFound()));
+app.MapGet("/owner/offline/config", (HttpContext context) => IsOwner(context) ? offline.Config() : Results.NotFound());
+app.MapGet("/owner/offline/qr", (HttpContext context, bool wifi) => IsOwner(context) ? offline.Qr(wifi) : Results.NotFound());
+app.MapPost("/owner/offline/offer", (HttpContext context, OfflineHotspot.Signal signal) =>
+    IsOwnerAction(context) ? offline.Offer(signal) : Results.NotFound());
+app.MapGet("/owner/offline/answer", (HttpContext context) => IsOwner(context) ? offline.Answer() : Results.NotFound());
+app.MapPost("/owner/offline/save", async (HttpContext context, string name) =>
+{
+    if (!IsOwnerAction(context) || !offline.Active) return Results.NotFound();
+    if (!Inbox.IsValidName(name) || context.Request.ContentType != "application/octet-stream" ||
+        context.Request.ContentLength is > OfflineHotspot.FileLimit) return Results.BadRequest();
+    if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } max)
+        max.MaxRequestBodySize = OfflineHotspot.FileLimit;
+    if (!await uploadSlot.WaitAsync(0, context.RequestAborted)) return Results.StatusCode(429);
+    try
+    {
+        return Results.Ok(await store.SaveAsync(name, context.Request.Body, OfflineHotspot.FileLimit,
+            context.RequestAborted, method: TransferMethod.Lan));
+    }
+    catch (UploadTooLargeException) { return Results.StatusCode(413); }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    { return Results.Problem("Empfangsdatei konnte nicht gespeichert werden."); }
+    finally { uploadSlot.Release(); }
+});
 app.MapGet("/owner/device-status", async (HttpContext context) =>
 {
     if (!IsOwner(context)) return Results.NotFound();
@@ -325,6 +358,7 @@ if (OperatingSystem.IsLinux())
     app.MapPost("/owner/settings/update/install", async (HttpContext context) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();
+        if (offline.Active) return Results.Conflict(new { message = "Beende den Offline-Hotspot vor dem Update." });
         if (app.Services.GetService<LinuxAirDrop>()?.IsActive == true)
             return Results.Conflict(new { message = "Deaktiviere AirDrop vor der Update-Installation." });
         if (uploadSlot.CurrentCount == 0 || app.Services.GetService<QuickShareReceiver>()?.TransferInProgress == true)
@@ -437,6 +471,7 @@ if (OperatingSystem.IsLinux())
     app.MapPost("/owner/airdrop/enabled", (HttpContext context, LinuxAirDrop airDrop, LinuxAirDrop.EnabledInput value) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();
+        if (value.Enabled && offline.Active) return Results.Conflict("Beende zuerst den Offline-Hotspot.");
         return airDrop.SetEnabled(value.Enabled, value.AutoChannel) ? Results.Ok(airDrop.Snapshot()) :
             Results.Conflict(airDrop.Snapshot());
     });
@@ -514,6 +549,7 @@ if (quickShareAvailable)
     app.MapPost("/owner/quick-share/enabled", (HttpContext context, QuickShareReceiver receiver, QuickSharePreference preference) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();
+        if (preference.Enabled && offline.Active) return Results.Conflict("Beende zuerst den Offline-Hotspot.");
         try { receiver.SetEnabled(preference.Enabled); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -604,6 +640,7 @@ app.MapPost("/owner/nearby", (HttpContext context, NearbyVisibility visibility) 
 {
     if (!IsOwner(context) || context.Request.Headers["X-OpenDrop-UI"] != "nearby")
         return Results.NotFound();
+    if (visibility.Enabled && offline.Active) return Results.Conflict("Beende zuerst den Offline-Hotspot.");
     nearby.SetVisibility(visibility.Enabled);
     if (!visibility.Enabled) connections.ClearPending();
     return Results.Ok(nearby.Snapshot());
@@ -611,6 +648,7 @@ app.MapPost("/owner/nearby", (HttpContext context, NearbyVisibility visibility) 
 app.MapPost("/owner/friends/visible", (HttpContext context, FriendVisibility visibility) =>
 {
     if (!IsOwnerAction(context)) return Results.NotFound();
+    if (visibility.Enabled && offline.Active) return Results.Conflict("Beende zuerst den Offline-Hotspot.");
     nearby.SetFriendsVisibility(visibility.Enabled);
     if (!visibility.Enabled) connections.ClearPending();
     return Results.Ok(nearby.Snapshot());
@@ -824,4 +862,5 @@ internal sealed record QuickTile(bool Enabled);
 internal sealed record QuickMode(string Mode);
 internal sealed record Invitation(string Url, string DesktopUrl, byte[] TokenBytes,
     DateTimeOffset ExpiresAt, Guid Generation, byte[] Qr);
+
 
