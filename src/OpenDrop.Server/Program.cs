@@ -303,6 +303,12 @@ if (quickShareAvailable)
     app.MapPost("/owner/quick-share/refresh", (HttpContext context, QuickShareReceiver receiver) =>
         !IsOwnerAction(context) ? Results.NotFound() :
             receiver.Refresh() ? Results.Accepted() : Results.StatusCode(409));
+    app.MapPost("/owner/quick-share/stop-search", (HttpContext context, QuickShareReceiver receiver) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        receiver.StopSearch();
+        return Results.Ok();
+    });
     app.MapGet("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver) =>
         IsOwner(context) ? Results.Ok(new { request = receiver.GetRequest() }) : Results.NotFound());
     app.MapPost("/owner/quick-share/request", (HttpContext context, QuickShareReceiver receiver,

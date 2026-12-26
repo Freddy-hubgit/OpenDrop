@@ -35,6 +35,7 @@ internal sealed class QuickShareReceiver(
     private Func<bool>? showWindow;
 
     private Peer[] peers = [];
+    private string fastInitiation = OperatingSystem.IsLinux() ? "idle" : "unsupported";
     private SendState sending = new("idle", null);
     private string? outgoingStaging;
     public object Snapshot()
@@ -42,7 +43,8 @@ internal sealed class QuickShareReceiver(
         lock (requestLock) return new
         {
             enabled, status = Status, peers = IsActive ? peers : [], sending = IsActive ? sending : null,
-            browserSend = OperatingSystem.IsLinux()
+            browserSend = OperatingSystem.IsLinux(),
+            fastInitiation = IsActive ? fastInitiation : (OperatingSystem.IsLinux() ? "idle" : "unsupported")
         };
     }
 
@@ -62,6 +64,20 @@ internal sealed class QuickShareReceiver(
             {
                 return false;
             }
+        }
+    }
+
+    public void StopSearch()
+    {
+        lock (requestLock)
+        {
+            if (currentProcess is null || !OperatingSystem.IsLinux()) return;
+            try
+            {
+                currentProcess.StandardInput.WriteLine("STOP_SEARCH");
+                currentProcess.StandardInput.Flush();
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException) { }
         }
     }
 
@@ -167,6 +183,11 @@ internal sealed class QuickShareReceiver(
         {
             if (currentProcess != process) return;
             if (line == "READY") status = "Im WLAN angekündigt";
+            else if (OperatingSystem.IsLinux() && line.StartsWith("FAST_INIT ", StringComparison.Ordinal))
+            {
+                var state = line[10..];
+                if (state is "idle" or "starting" or "active" or "unavailable") fastInitiation = state;
+            }
             else if (line.Length < 15000 && (line.StartsWith("PEERS ", StringComparison.Ordinal) ||
                 line.StartsWith("SEND_STATE ", StringComparison.Ordinal) ||
                 line.StartsWith("RECEIVED ", StringComparison.Ordinal)))
@@ -225,6 +246,7 @@ internal sealed class QuickShareReceiver(
             currentProcess = null;
             pending = null;
             peers = [];
+            fastInitiation = OperatingSystem.IsLinux() ? "idle" : "unsupported";
             sending = new("idle", null);
             ClearStaging();
         }

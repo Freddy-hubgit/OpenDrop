@@ -7,6 +7,7 @@ out="${1:?Usage: Build-Receiver.sh OUTPUT_DIRECTORY}"
 mkdir -p -- "$out"
 out="$(cd -- "$out" && pwd)"
 python="${PYTHON:-python3}"
+"$python" -c 'import dbus_next' || { echo "Install dbus-next==0.2.3 in the build environment." >&2; exit 1; }
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
 
@@ -26,7 +27,7 @@ PY
 "$python" -m PyInstaller --noconfirm --clean --onedir \
     --name OpenDrop.QuickShare \
     --distpath "$out/dist" --workpath "$out/work" --specpath "$out" \
-    --collect-submodules zeroconf \
+    --collect-submodules zeroconf --collect-submodules dbus_next --copy-metadata dbus-next \
     --add-data "$stage/LICENSE-NearShare:." \
     --add-data "$stage/THIRD-PARTY-NOTICES:." \
     "$stage/receiver.py"

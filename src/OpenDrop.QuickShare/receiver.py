@@ -16,6 +16,7 @@ from pathlib import Path
 from nearshare.core.connection import Events, InboundConnection, OutboundConnection, TransferDeclined, build_endpoint_info, random_endpoint_id
 from nearshare.core.mdns import Browser, SERVICE_TYPE, encode_instance_name
 from nearshare.core.peer_names import PeerNames
+from nearshare.core.fast_init import FastInitiation
 from wifi_mdns import WifiAdvertisement
 
 log = logging.getLogger("OpenDrop.QuickShare")
@@ -94,11 +95,18 @@ def self_test():
                     raise AssertionError("simulated write failure did not propagate")
             assert staged.read_bytes() == b"new"
             assert not target.exists()
+    if sys.platform.startswith("linux"):
+        from dbus_next import BusType, PropertyAccess, Variant
+        from dbus_next.aio import MessageBus
+        from dbus_next.service import ServiceInterface, dbus_property, method
+        from nearshare.core.fast_init import build_payload
+        assert len(Variant("ay", build_payload("AB12")).value) == 23
     print("Quick Share self-test: OK", flush=True)
 
 
 class Receiver:
-    def __init__(self, device_name, inbox, on_received_name):
+    def __init__(self, device_name, inbox, on_received_name, fast_init=None):
+        self.fast_init = fast_init
         self.on_received_name = on_received_name
         self.device_name = device_name
         self.inbox = inbox
@@ -127,6 +135,12 @@ class Receiver:
     def respond(self, line, browser):
         if line == "REFRESH":
             browser.refresh()
+            if self.fast_init is not None:
+                self.fast_init.request()
+            return
+        if line == "STOP_SEARCH":
+            if self.fast_init is not None:
+                self.fast_init.stop()
             return
         if line.startswith("SEND "):
             self.start_send(json.loads(line[5:]), browser)
@@ -242,7 +256,9 @@ async def run(address, inbox, name):
         if names.remember(endpoint, host, sender):
             report_peers(browser.peers)
 
-    receiver = Receiver(name, inbox, received_name)
+    fast_init = FastInitiation(endpoint_id, browser.refresh,
+                               lambda state: print("FAST_INIT " + state, flush=True))
+    receiver = Receiver(name, inbox, received_name, fast_init)
 
     async def expire_names():
         while True:
@@ -278,6 +294,7 @@ async def run(address, inbox, name):
                 await asyncio.gather(stop_task, expiry_task, return_exceptions=True)
     finally:
         try:
+            await fast_init.close()
             await browser.stop()
             await advertisement.stop()
         finally:
