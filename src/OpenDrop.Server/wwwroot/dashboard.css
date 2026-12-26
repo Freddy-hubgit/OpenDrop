@@ -118,3 +118,12 @@ body.dashboard {
 #desktop-notice { margin-top: 1rem; }
 
 .workspace #quick-share-toggle[aria-pressed="false"] { background: #383549; color: var(--text); }
+
+.online-configuration { margin-top: 1rem; }
+.online-configuration summary { color: var(--accent); cursor: pointer; }
+#online-config-form, #online-send { display: grid; gap: .65rem; margin-top: .85rem; }
+#online-config-form input { width: 100%; padding: .65rem; color: var(--text); background: var(--background); border: 1px solid var(--border); border-radius: .5rem; }
+.online-session { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; padding-top: 1.25rem; }
+.online-session > div:last-child { flex: 1 1 14rem; }
+.online-transfer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; border-top: 1px solid var(--border); margin-top: 1.25rem; padding-top: 1.25rem; }
+#online-config-form button, #online-send button { justify-self: start; }

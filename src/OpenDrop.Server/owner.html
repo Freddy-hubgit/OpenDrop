@@ -11,6 +11,7 @@
   <script src="/owner.js" defer></script>
   <script src="/nearby.js" defer></script>
   <script src="/requests.js" defer></script>
+  <script type="module" src="/online.js"></script>
 </head>
 <body class="dashboard">
   <div class="workspace">
@@ -28,23 +29,53 @@
     <main>
       <section id="receive-view" aria-labelledby="receive-heading">
         <h1 id="receive-heading" tabindex="-1">Dateien empfangen</h1>
-        <p class="intro">Scanne den QR-Code mit dem sendenden Gerät oder teile den Einladungslink.</p>
-        <div class="receive-panel card">
-          <div class="qr-tile">
-            <img id="qr" alt="QR-Code für die Übertragung" width="224" height="224" hidden>
-          </div>
-          <div class="receive-info">
-            <h2>Einladung</h2>
-            <p id="status" role="status">Einladung wird geladen …</p>
-            <div class="actions">
-              <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
-              <a id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
-              <button id="renew-invite" class="secondary-button" type="button">QR-Code erneuern</button>
+        <section id="online-transfer-panel" class="card" aria-labelledby="online-heading">
+          <h2 id="online-heading">Online-Transfer</h2>
+          <p>Übertrage Dateien auch außerhalb deines WLANs. Ende-zu-Ende verschlüsselt, bis 16 MiB pro Richtung.</p>
+          <p id="online-status" role="status">Online-Dienst wird geprüft …</p>
+          <details id="online-configuration" class="online-configuration" hidden>
+            <summary>Online-Dienst einrichten</summary>
+            <form id="online-config-form">
+              <label for="online-relay-url">Relay-Adresse</label>
+              <input id="online-relay-url" type="url" required placeholder="https://…/functions/v1/opendrop-relay" autocomplete="off" maxlength="2048">
+              <label for="online-relay-key">Relay-Admin-Schlüssel</label>
+              <input id="online-relay-key" type="password" required pattern="[a-f0-9]{64}" maxlength="64" autocomplete="new-password">
+              <button type="submit">Speichern</button>
+              <p id="online-config-status" role="status"></p>
+            </form>
+          </details>
+          <section id="online-create" hidden>
+            <p>Die Verbindung gilt 30 Minuten.</p>
+            <div class="actions"><button id="online-new-session" type="button">Handy per QR-Code verbinden</button></div>
+          </section>
+          <section id="online-invite" class="online-session" hidden>
+            <div class="qr-tile"><img id="online-qr" alt="Online-Transfer-Einladung" width="224" height="224"></div>
+            <div>
+              <h2>Am Handy scannen</h2>
+              <p>Lass beide Seiten bis zum Abschluss der Übertragung geöffnet.</p>
+              <div class="actions"><button id="online-reset" class="secondary-button" type="button">Neue Einladung</button></div>
             </div>
-            <p id="copy-status" role="status"></p>
-            <p id="renew-status" role="status"></p>
-          </div>
-        </div>
+          </section>
+          <section id="online-transfer" class="online-transfer-grid" hidden>
+            <div>
+              <h2>Datei empfangen</h2>
+              <div class="actions">
+                <button id="online-receive" type="button" disabled>Datei abrufen</button>
+                <button id="online-save" type="button" hidden>Im Empfangsordner speichern</button>
+              </div>
+              <p id="online-receive-status" role="status">Warte auf eine Datei …</p>
+            </div>
+            <div>
+              <h2>Datei senden</h2>
+              <form id="online-send">
+                <label for="online-file">Datei bis 16 MiB</label>
+                <input id="online-file" type="file" required>
+                <button id="online-send-button" type="submit">Verschlüsselt senden</button>
+              </form>
+              <p id="online-send-status" role="status"></p>
+            </div>
+          </section>
+        </section>
         <div class="folder-card card">
           <h2>Empfangsordner</h2>
           <p id="folder"></p>
@@ -66,9 +97,17 @@
             <button>Verbinden</button>
             <p id="connect-status" role="status"></p>
           </form>
-          <div class="actions">
-            <a href="/online.html">Online-Transfer per QR-Code</a>
-          </div>
+          <details class="online-configuration">
+            <summary>Lokale Einladung</summary>
+            <p id="status" role="status">Einladung wird geladen …</p>
+            <div class="actions">
+              <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
+              <a id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
+              <button id="renew-invite" class="secondary-button" type="button">Einladung erneuern</button>
+            </div>
+            <p id="copy-status" role="status"></p>
+            <p id="renew-status" role="status"></p>
+          </details>
         </section>
         <section class="card folder-card nearby-card" aria-labelledby="quick-share-nearby-heading">
           <h2 id="quick-share-nearby-heading">Quick-Share-Geräte</h2>
@@ -173,7 +212,7 @@
           <div class="card" id="settings-browser-card">
             <h2>Handy-Browser im WLAN</h2>
             <p id="settings-browser-status" role="status"></p>
-            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend „Im WLAN sichtbar“ und scanne den QR-Code unter „Empfangen“.</p>
+            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend „Im WLAN sichtbar“ und kopiere den Einladungslink unter „Geräte in der Nähe → Lokale Einladung“.</p>
             <div class="actions">
               <button id="settings-browser-https" type="button" disabled>Lokales HTTPS einrichten</button>
               <button id="settings-browser-certificates" class="secondary-button" type="button" disabled>Zertifikatsdateien öffnen</button>

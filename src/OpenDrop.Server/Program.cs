@@ -197,7 +197,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
-    var onlinePage = context.Request.Path == "/online.html";
+    var onlinePage = context.Request.Path == "/online.html" || context.Request.Path == "/owner";
     if (onlinePage && !IsOwner(context))
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -311,10 +311,39 @@ app.MapPost("/owner/invitation/renew", (HttpContext context) =>
     Volatile.Write(ref activeInvitation, CreateInvitation());
     return Results.NoContent();
 });
+app.MapGet("/owner/online/config", (HttpContext context) =>
+    IsOwner(context) ? Results.Ok(onlineTransfer.Snapshot()) : Results.NotFound());
+app.MapPost("/owner/online/config", (HttpContext context, OnlineTransfer.LocalConfiguration config) =>
+    IsOwnerAction(context) ? onlineTransfer.Save(config) : Results.NotFound());
 app.MapPost("/owner/online/session", (Func<HttpContext, Task<IResult>>)(context => IsOwnerAction(context)
     ? onlineTransfer.CreateAsync(context.RequestAborted)
     : Task.FromResult(Results.NotFound())));
 
+app.MapPost("/owner/online/save", async (HttpContext context) =>
+{
+    if (!IsOwnerAction(context)) return Results.NotFound();
+    const long maxOnline = 16L * 1024 * 1024;
+    var request = context.Request;
+    var names = request.Query["name"];
+    var sessions = request.Query["sessionId"];
+    if (names.Count != 1 || !Inbox.IsValidName(names[0]) ||
+        sessions.Count != 1 || !Guid.TryParseExact(sessions[0], "N", out var session) ||
+        request.ContentLength is > maxOnline ||
+        request.ContentType != "application/octet-stream") return Results.BadRequest();
+    if (!await uploadSlot.WaitAsync(0, context.RequestAborted)) return Results.StatusCode(429);
+    try
+    {
+        var receipt = await store.SaveAsync(names[0]!, request.Body, maxOnline,
+            context.RequestAborted, method: TransferMethod.Online, onlineSession: session);
+        return Results.Ok(receipt);
+    }
+    catch (UploadTooLargeException) { return Results.StatusCode(413); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("Empfangsdatei konnte nicht gespeichert werden.");
+    }
+    finally { uploadSlot.Release(); }
+});
 app.MapPost("/owner/online/receipt", (HttpContext context, OnlineReceipt receipt) =>
     !IsOwnerAction(context) ? Results.NotFound() :
         store.RecordOnline(receipt.SessionId, receipt.Name, receipt.Bytes, receipt.IsOutgoing)

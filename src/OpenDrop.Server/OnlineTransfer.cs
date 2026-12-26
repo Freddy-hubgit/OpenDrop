@@ -7,7 +7,9 @@ using QRCoder;
 internal sealed partial class OnlineTransfer
 {
     private const string PhonePage = "https://freddy-hubgit.github.io/OpenDrop/";
-    private readonly string? adminKey;
+    private volatile LocalConfiguration? configuration;
+    private readonly bool configurationLocked;
+    private readonly string configurationPath;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromSeconds(15),
@@ -18,35 +20,49 @@ internal sealed partial class OnlineTransfer
     {
         var url = settings["RelayUrl"];
         var key = settings["RelayAdminKey"];
+        configurationLocked = url is not null || key is not null;
 #if OPENDROP_DESKTOP
-        if (url is null && key is null)
-        {
-            var config = ReadLocalConfiguration();
-            url = config?.Url;
-            key = config?.AdminKey;
-        }
+        configurationPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenDropWindows", "online-relay.dpapi");
+#else
+        configurationPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".local", "share", "opendrop", "online-relay.json");
 #endif
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
-            uri.AbsolutePath is "/" or "/functions/v1/opendrop-relay" && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
-            uri.UserInfo.Length == 0 && key is not null && Token().IsMatch(key))
-        {
-            Origin = uri.GetLeftPart(UriPartial.Authority);
-            BaseUrl = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
-            adminKey = key;
-        }
+        var saved = configurationLocked ? new LocalConfiguration(url, key) : ReadLocalConfiguration();
+        configuration = Validate(saved);
     }
 
-    public string? Origin { get; }
-    private string? BaseUrl { get; }
-
-#if OPENDROP_DESKTOP
-    private static LocalConfiguration? ReadLocalConfiguration()
+    private static LocalConfiguration? Validate(LocalConfiguration? input)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenDropWindows", "online-relay.dpapi");
+        if (input?.Url is not { Length: > 0 and <= 2048 } url ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+            uri.AbsolutePath is not ("/" or "/functions/v1/opendrop-relay") ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.UserInfo.Length != 0 ||
+            input.AdminKey is not { } key || !Token().IsMatch(key)) return null;
+        return new(uri.GetLeftPart(UriPartial.Path).TrimEnd('/'), key);
+    }
+
+    public string? Origin => configuration?.Url is { } url ? new Uri(url).GetLeftPart(UriPartial.Authority) : null;
+
+    public object Snapshot()
+    {
+        var current = configuration;
+        return new { configured = current is not null, locked = configurationLocked, url = current?.Url };
+    }
+
+    private LocalConfiguration? ReadLocalConfiguration()
+    {
         try
         {
-            var clear = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+#if OPENDROP_DESKTOP
+            var clear = ProtectedData.Unprotect(File.ReadAllBytes(configurationPath), null, DataProtectionScope.CurrentUser);
+#else
+            if (!OperatingSystem.IsLinux() || !File.Exists(configurationPath)) return null;
+            if ((File.GetUnixFileMode(configurationPath) & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+                UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+                return null;
+            var clear = File.ReadAllBytes(configurationPath);
+#endif
             try { return JsonSerializer.Deserialize<LocalConfiguration>(clear, JsonSerializerOptions.Web); }
             finally { CryptographicOperations.ZeroMemory(clear); }
         }
@@ -56,18 +72,58 @@ internal sealed partial class OnlineTransfer
         }
     }
 
-    private sealed record LocalConfiguration(string Url, string AdminKey);
+    public IResult Save(LocalConfiguration input)
+    {
+        if (configurationLocked) return Results.Conflict(new { message = "Die Relay-Konfiguration ist beim Start vorgegeben." });
+        var validated = Validate(input);
+        if (validated is null) return Results.BadRequest(new { message = "HTTPS-Relay-Adresse und 64-stelligen Hex-Schlüssel prüfen." });
+        var clear = JsonSerializer.SerializeToUtf8Bytes(validated, JsonSerializerOptions.Web);
+        var temporary = configurationPath + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(configurationPath)!);
+#if OPENDROP_DESKTOP
+            File.WriteAllBytes(temporary, ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser));
+#else
+            if (!OperatingSystem.IsLinux()) return Results.BadRequest(new { message = "Nicht unterstütztes System." });
+            using (var stream = new FileStream(temporary, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+            }))
+            {
+                stream.Write(clear);
+                stream.Flush(flushToDisk: true);
+            }
 #endif
+            File.Move(temporary, configurationPath, overwrite: true);
+            configuration = validated;
+            return Results.Ok(Snapshot());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            return Results.Problem("Die Relay-Konfiguration konnte nicht gespeichert werden.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(clear);
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    internal sealed record LocalConfiguration(string? Url, string? AdminKey);
 
     public async Task<IResult> CreateAsync(CancellationToken cancellation)
     {
-        if (BaseUrl is null)
+        var current = configuration;
+        if (current?.Url is not { } BaseUrl)
             return Results.Problem("Der Online-Dienst wurde für diese OpenDrop-Installation noch nicht eingerichtet.", statusCode: 503);
 
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/sessions");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminKey);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", current.AdminKey);
             using var response = await Client.SendAsync(request, cancellation);
             if (!response.IsSuccessStatusCode)
                 return Results.Problem("Der Online-Dienst konnte keine Einladung erstellen.", statusCode: 502);

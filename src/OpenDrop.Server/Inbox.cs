@@ -154,10 +154,19 @@ internal sealed class Inbox
         name is not "." and not ".." && !name.EndsWith('.') && !name.EndsWith(' ') &&
         !name.Any(character => char.IsControl(character) || "<>:\"/\\|?*".Contains(character));
 
-    public async Task<Receipt> SaveAsync(string name, Stream input, long limit, CancellationToken cancellation, string? sender = null, TransferMethod method = TransferMethod.Browser)
+    public async Task<Receipt> SaveAsync(string name, Stream input, long limit, CancellationToken cancellation, string? sender = null, TransferMethod method = TransferMethod.Browser, Guid? onlineSession = null)
     {
         Directory.CreateDirectory(folder);
-        var id = Guid.NewGuid().ToString("N");
+        var id = onlineSession is { } session
+            ? Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes($"online/{session:N}/received")).AsSpan(0, 16))
+            : Guid.NewGuid().ToString("N");
+        if (onlineSession is not null)
+        {
+            Receipt? existing;
+            lock (gate) existing = receipts.FirstOrDefault(item => item.Id == id && item.Method == TransferMethod.Online);
+            if (existing is { StoredName: { } stored } && IsValidNameForStorage(stored) &&
+                File.Exists(Path.Combine(folder, stored))) return existing;
+        }
         var storedName = $"{id}_{name}";
         var temporaryPath = Path.Combine(folder, $".{id}.part");
         var finalPath = Path.Combine(folder, storedName);

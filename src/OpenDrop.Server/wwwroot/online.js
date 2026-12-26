@@ -1,4 +1,5 @@
-const get = id => document.getElementById(id);
+const inline = Boolean(document.getElementById('online-transfer-panel'));
+const get = id => document.getElementById(inline ? 'online-' + id : id);
 const maxFile = 16 * 1024 * 1024;
 const tokenPattern = /^[a-f0-9]{64}$/;
 const encoder = new TextEncoder();
@@ -11,6 +12,9 @@ let sending = false;
 let downloaded = false;
 let confirming = false;
 let receivedFile;
+let receivedPayload;
+let locallySaved = false;
+let saving = false;
 const pendingHistory = new Map();
 
 async function recordHistory(isOutgoing, file) {
@@ -147,10 +151,15 @@ get('receive').addEventListener('click', async () => {
     const filename = decoder.decode(new Uint8Array(clear, 2, length))
       .replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').trim();
     const save = get('save');
-    save.download = filename && filename !== '.' && filename !== '..' ? filename : 'OpenDrop-Datei';
+    const safeName = (inline ? filename.slice(0, 120).replace(/[. ]+$/, '') : filename) || 'OpenDrop-Datei';
+    const name = safeName !== '.' && safeName !== '..' ? safeName : 'OpenDrop-Datei';
     const payload = clear.slice(2 + length);
-    save.href = URL.createObjectURL(new Blob([payload], { type: 'application/octet-stream' }));
-    receivedFile = { name: save.download, bytes: payload.byteLength };
+    if (inline) receivedPayload = payload;
+    else {
+      save.download = name;
+      save.href = URL.createObjectURL(new Blob([payload], { type: 'application/octet-stream' }));
+    }
+    receivedFile = { name, bytes: payload.byteLength };
     save.hidden = false;
     get('receive-status').textContent = 'Datei geprüft. Beim Speichern wird die Online-Kopie gelöscht.';
   } catch {
@@ -163,17 +172,33 @@ get('receive').addEventListener('click', async () => {
 get('save').addEventListener('click', async () => {
   if (confirming) return;
   confirming = true;
-  if (receivedFile) void recordHistory(false, receivedFile);
+  saving = true;
   try {
+    if (inline && !locallySaved) {
+      get('save').disabled = true;
+      const response = await fetch('/owner/online/save?sessionId=' + encodeURIComponent(session.id) + '&name=' + encodeURIComponent(receivedFile.name), {
+        method: 'POST', headers: { 'X-OpenDrop-UI': 'nearby', 'Content-Type': 'application/octet-stream' },
+        body: receivedPayload
+      });
+      if (!response.ok) throw new Error('Das Speichern im Empfangsordner ist fehlgeschlagen.');
+      locallySaved = true;
+      receivedPayload.fill(0);
+      receivedPayload = null;
+    } else if (!inline && receivedFile) void recordHistory(false, receivedFile);
     const response = await request('incoming', 'DELETE');
     if (!response.ok && response.status !== 410) throw new Error();
     get('receive-status').textContent = response.status === 410
       ? 'Einladung abgelaufen. Der Dienst räumt die Online-Kopie automatisch auf.'
-      : 'Datei zum Speichern übergeben. Online-Kopie gelöscht.';
+      : inline ? 'Datei im Empfangsordner gespeichert. Online-Kopie gelöscht.'
+        : 'Datei zum Speichern übergeben. Online-Kopie gelöscht.';
+    if (inline) get('save').hidden = true;
   } catch {
     confirming = false;
-    get('receive-status').textContent = 'Die Löschung konnte nicht bestätigt werden. Tippe erneut auf „Datei speichern“.';
-  }
+    if (inline) get('save').disabled = false;
+    get('receive-status').textContent = inline && !locallySaved
+      ? 'Speichern fehlgeschlagen. Die Online-Kopie bleibt erhalten; bitte erneut versuchen.'
+      : 'Die Löschung konnte nicht bestätigt werden. Tippe erneut auf „Datei speichern“.';
+  } finally { saving = false; }
 });
 
 get('new-session').addEventListener('click', async () => {
@@ -189,13 +214,65 @@ get('new-session').addEventListener('click', async () => {
     get('qr').src = 'data:image/png;base64,' + data.qr;
     get('invite').hidden = false;
     get('create').hidden = true;
+    if (inline) get('configuration').hidden = true;
   } catch (error) {
     get('status').textContent = error.message || 'Die Einladung konnte nicht erstellt werden.';
     get('new-session').disabled = false;
   }
 });
 
-if (onDesktop) {
+async function configureInline() {
+  const panel = get('configuration');
+  const form = get('config-form');
+  try {
+    const response = await fetch('/owner/online/config', { cache: 'no-store' });
+    if (!response.ok) throw new Error();
+    const config = await response.json();
+    get('relay-url').value = config.url ?? '';
+    panel.hidden = config.locked;
+    panel.open = !config.configured;
+    get('create').hidden = !config.configured;
+    get('status').textContent = config.configured
+      ? 'Online-Dienst eingerichtet. Starte eine Einladung.'
+      : config.locked ? 'Die beim Start vorgegebene Relay-Konfiguration ist ungültig.'
+        : 'Richte deinen vorhandenen Online-Dienst ein.';
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = form.querySelector('button');
+      button.disabled = true;
+      const keyInput = get('relay-key');
+      try {
+        const response = await fetch('/owner/online/config', {
+          method: 'POST', headers: { 'X-OpenDrop-UI': 'nearby', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: get('relay-url').value.trim(), adminKey: keyInput.value.trim() })
+        });
+        keyInput.value = '';
+        if (!response.ok) {
+          const error = await response.json();
+          get('config-status').textContent = error.message ?? error.detail ?? 'Konfiguration konnte nicht gespeichert werden.';
+          return;
+        }
+        location.reload();
+      } catch {
+        keyInput.value = '';
+        get('config-status').textContent = 'Der lokale OpenDrop-Server ist nicht erreichbar.';
+      } finally { button.disabled = false; }
+    });
+    get('reset').addEventListener('click', () => {
+      if (sending || saving || (downloaded && !locallySaved)) {
+        get('status').textContent = 'Schließe zuerst die laufende Dateiübertragung ab.';
+        return;
+      }
+      if (window.confirm('Neue Einladung erstellen? Die alte Sitzung läuft spätestens nach 30 Minuten ab.')) location.reload();
+    });
+  } catch {
+    get('status').textContent = 'Die Online-Konfiguration konnte nicht geladen werden.';
+  }
+}
+
+if (onDesktop && inline) {
+  void configureInline();
+} else if (onDesktop) {
   get('back').hidden = false;
   get('back').addEventListener('click', event => {
     if (!window.chrome?.webview) return;

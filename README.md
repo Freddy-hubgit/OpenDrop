@@ -168,9 +168,9 @@ Die Schaltfläche **WLAN-Adapter prüfen** auf der Empfangsseite listet die von 
 
 ## Online-Transfer per QR-Code
 
-Unter **Geräte in der Nähe → Online-Transfer per QR-Code** verbindet sich ein Handy mit der Windows-App. Die Handyseite wird von GitHub Pages geladen. Beide Geräte brauchen Internet. Die vorhandene OpenDrop-Gerätesuche im WLAN wird dabei weiter lokal ausgeführt.
+Unter **Empfangen → Online-Transfer** verbindet sich ein Handy mit OpenDrop unter Linux oder Windows. Der QR-Code wird erst nach dem Start einer Online-Einladung angezeigt. Lokale Einladungslinks bleiben unter Geräte in der Nähe verfügbar. Die Handyseite wird von GitHub Pages geladen. Beide Geräte brauchen Internet. Die vorhandene OpenDrop-Gerätesuche im WLAN wird dabei weiter lokal ausgeführt.
 
-Eine Einladung ist 30 Minuten gültig und erlaubt eine Datei bis 16 MiB pro Richtung. Der Browser verschlüsselt Dateiname und Datei mit AES-GCM. Der Schlüssel steckt nur im QR-Code und verbleibt nach dem Scannen im Browser-Tab. Lass die Seite bis zum Abschluss offen. Der Empfänger ruft die Datei ab und klickt auf **Datei speichern**. Daraufhin löscht der Dienst die Online-Kopie. Das Ablaufdatum begrenzt die Verfügbarkeit; übrig gebliebene Dateien werden über einen geplanten Löschauftrag entfernt.
+Eine Einladung ist 30 Minuten gültig und erlaubt eine Datei bis 16 MiB pro Richtung. Der Browser verschlüsselt Dateiname und Datei mit AES-GCM. Der Schlüssel steckt nur im QR-Code und verbleibt nach dem Scannen im Browser-Tab. Lass die Seite bis zum Abschluss offen. Der Empfänger ruft die Datei ab und speichert sie. In der Desktop-App wird die Datei im festgelegten Empfangsordner gespeichert, bevor die Online-Kopie gelöscht wird. Das Ablaufdatum begrenzt die Verfügbarkeit; übrig gebliebene Dateien werden über einen geplanten Löschauftrag entfernt.
 
 ### Supabase als privater Speicher
 
@@ -178,7 +178,7 @@ Der Supabase-Dienst liegt unter `supabase/functions/opendrop-relay`. Seine Sitzu
 
 Die Edge Function verwendet `OPENDROP_ADMIN_KEY` zum Erstellen von Sitzungen und `OPENDROP_CLEANUP_KEY` für die automatische Bereinigung. Beide Schlüssel bestehen jeweils aus 32 zufälligen Bytes in Kleinbuchstaben-Hexdarstellung. Der Cron-Job ruft `/cleanup` mit dem separaten Bereinigungsschlüssel aus Supabase Vault auf. Die App akzeptiert die Edge-Function-URL `https://<projekt>.supabase.co/functions/v1/opendrop-relay` als Relay-URL.
 
-Für die Windows-App kann die Relay-Konfiguration alternativ in `%LOCALAPPDATA%\OpenDropWindows\online-relay.dpapi` liegen. Die Datei enthält ein mit Windows DPAPI (CurrentUser) geschütztes UTF-8-JSON-Objekt mit `url` und `adminKey`. Die Konfiguration bleibt damit beim Update erhalten. Wenn beide Umgebungsvariablen gesetzt sind, haben sie Vorrang.
+Für die Windows-App kann die Relay-Konfiguration alternativ in `%LOCALAPPDATA%\OpenDropWindows\online-relay.dpapi` liegen. Die Datei enthält ein mit Windows DPAPI (CurrentUser) geschütztes UTF-8-JSON-Objekt mit `url` und `adminKey`. Die Konfiguration bleibt damit beim Update erhalten. Die App bietet unter Empfangen eine lokale Einrichtung mit Relay-Adresse und Admin-Schlüssel. Linux speichert die Konfiguration außerhalb der Programminstallation in `~/.local/share/opendrop/online-relay.json` mit Dateirechten 0600; unter Windows bleibt DPAPI aktiv. Der Schlüssel wird nicht per Status-API ausgegeben. Startparameter haben Vorrang. Verwende den bereits eingerichteten Relay-Dienst; ein neuer Dienst wird durch diese Einstellung nicht bereitgestellt.
 
 ### Cloudflare R2 als Alternative
 

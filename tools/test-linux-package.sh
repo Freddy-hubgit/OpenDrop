@@ -64,3 +64,36 @@ PYUPDATE
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/owner/settings/update/install")" == 404 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-OpenDrop-UI: nearby' "$url/owner/settings/update/install")" == 409 ]]
 echo 'Managed Linux update UI, authorization and package guard: OK'
+
+
+# Online transfer is embedded in the receive view; the old local QR is absent.
+python - "$tmp/owner.html" <<'PYHTML'
+import sys
+from pathlib import Path
+html = Path(sys.argv[1]).read_text()
+receive = html.split('<section id="receive-view"', 1)[1].split('<section id="devices-view"', 1)[0]
+assert 'id="online-transfer-panel"' in receive
+assert 'id="online-qr"' in receive
+assert 'id="qr"' not in receive
+assert 'href="/online.html"' not in html
+PYHTML
+curl -fsS "$url/owner/online/config" | python -c 'import json,sys; assert not json.load(sys.stdin)["configured"]'
+config=$(python -c 'import json; print(json.dumps({"url":"https://example.invalid/functions/v1/opendrop-relay","adminKey":"a"*64}))')
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$config" "$url/owner/online/config")" == 404 ]]
+curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data "$config" "$url/owner/online/config" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["configured"] and "adminKey" not in d'
+[[ "$(stat -c '%a' "$tmp/home/.local/share/opendrop/online-relay.json")" == 600 ]]
+curl -fsS -D "$tmp/headers" "$url/owner" > /dev/null
+grep -qi 'connect-src.*https://example.invalid' "$tmp/headers"
+save_url="$url/owner/online/save?sessionId=12345678901234567890123456789012&name=test-online.txt"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/octet-stream' --data-binary 'test' "$save_url")" == 404 ]]
+for i in 1 2; do
+  curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/octet-stream' --data-binary 'test' "$save_url" > "$tmp/save-$i.json"
+done
+python - "$tmp/save-1.json" "$tmp/save-2.json" "$tmp/received" <<'PYSAVE'
+import json,sys,pathlib
+a,b=[json.load(open(p)) for p in sys.argv[1:3]]
+assert a["id"]==b["id"]
+assert a["method"]=="Online"
+assert (pathlib.Path(sys.argv[3])/a["storedName"]).read_bytes()==b"test"
+PYSAVE
+echo 'Online configuration, owner authorization and receive save: OK'
