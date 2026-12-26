@@ -98,7 +98,7 @@ jobs:
           path: OpenDrop-Linux-linux-x64.tar.gz
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.11-dashboard'
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -120,11 +120,17 @@ jobs:
               with p.open("rb") as f:
                   digest = hashlib.file_digest(f, "sha256").hexdigest()
               assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
-          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": os.environ["GITHUB_REF_NAME"], "assets": assets}))
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.11"), "assets": assets}))
           PYTHON
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json
+        run: |
+          assets=(OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
+          else
+            gh release create v1.8.11 --target 00fd1b592cbc3c5c9aefbc2a3378604e7574b957 --title "OpenDrop 1.8.11" --notes "Neue gemeinsame Übersicht mit Direkttransfer, unabhängigen Gerätelisten und Live-WLAN-Anzeige. Windows und Linux erhalten jeweils das passende Paket." "${assets[@]}"
+          fi
 
