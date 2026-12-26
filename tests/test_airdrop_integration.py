@@ -78,11 +78,13 @@ elif args[:4]==['connection','clone','--temporary','uuid']:
  name.write_text(args[5])
 elif args[:4]==['connection','modify','--temporary','id']:
  assert args[4]==name.read_text() and args[-2:]==['802-11-wireless.bssid','AA:BB:CC:DD:EE:06']
- assert ['connection.autoconnect','no']==args[5:7]
+ assert args[5:]==['connection.autoconnect','no','802-11-wireless.band','','802-11-wireless.channel','','802-11-wireless.bssid','AA:BB:CC:DD:EE:06'],args
 elif args[:3]==['connection','up','id']:
  assert args[3]==name.read_text() and args[4:]==['ifname','mock0','ap','AA:BB:CC:DD:EE:06']
  active.write_text('temporary')
- if (root/'activation-fails').exists(): sys.exit(2)
+ if (root/'activation-fails').exists():
+  print('Test: WLAN-Verbindung konnte nicht aktiviert werden.',file=sys.stderr)
+  sys.exit(2)
 elif args[:3]==['connection','up','uuid']:
  assert args[3:]==[original,'ifname','mock0']
  active.write_text('original')
@@ -199,6 +201,7 @@ print(Path(os.environ['HOME'],'probe.pem').read_text())
             api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
             wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
             assert (root/"profile").read_text()=="original" and not (root/"temporary-name").exists()
+            assert "Exit-Code 2" in api(live)["status"] and "Test: WLAN-Verbindung" in api(live)["status"]
             print("AirDrop automatic Wi-Fi channel: same SSID/security, channel 6, restoration, no candidate, activation failure passed")
             print("AirDrop integration: radio, discovery, confirmation, receive, send, shutdown passed")
         except Exception:

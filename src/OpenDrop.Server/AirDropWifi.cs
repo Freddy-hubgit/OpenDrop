@@ -17,7 +17,13 @@ internal sealed class AirDropWifi(string device, string original, string tempora
         var result = await OwlyProcess.RunAsync("nmcli", ["--wait", "20", "--terse", "--escape", "yes", .. arguments],
             TimeSpan.FromSeconds(25), token);
         if (result.Code != 0)
-            throw new InvalidOperationException("NetworkManager konnte den WLAN-Wechsel nicht durchführen. Prüfe die Berechtigungen und die WLAN-Verbindung.");
+        {
+            var detail = string.Join(" ", result.Errors).Trim();
+            if (detail.Length > 600) detail = detail[..600] + " …";
+            var step = string.Join(" ", arguments.Take(2));
+            throw new InvalidOperationException($"NetworkManager ({step}, Exit-Code {result.Code}): " +
+                (detail.Length == 0 ? "Keine weitere Fehlermeldung." : detail));
+        }
         return result.Output;
     }
 
@@ -99,7 +105,7 @@ internal sealed class AirDropWifi(string device, string original, string tempora
             lease.cloned = true;
             token.ThrowIfCancellationRequested();
             await Nm(CancellationToken.None, "connection", "modify", "--temporary", "id", lease.temporaryName,
-                "connection.autoconnect", "no", "802-11-wireless.band", "", "802-11-wireless.channel", "0", "802-11-wireless.bssid", candidate.Bssid);
+                "connection.autoconnect", "no", "802-11-wireless.band", "", "802-11-wireless.channel", "", "802-11-wireless.bssid", candidate.Bssid);
             token.ThrowIfCancellationRequested();
             // The profile locks the BSSID, preventing immediate roaming back to the unsuitable channel.
             if (await ActiveProfile(device, token) != original)
@@ -115,7 +121,7 @@ internal sealed class AirDropWifi(string device, string original, string tempora
         catch (Exception error)
         {
             var restored = await lease.RestoreAsync();
-            if (!restored) throw new InvalidOperationException("WLAN-Wechsel fehlgeschlagen; ursprüngliches WLAN konnte nicht automatisch wiederhergestellt werden.", error);
+            if (!restored) throw new InvalidOperationException("WLAN-Wechsel fehlgeschlagen; ursprüngliches WLAN konnte nicht automatisch wiederhergestellt werden. " + error.Message, error);
             throw;
         }
     }
