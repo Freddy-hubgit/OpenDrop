@@ -30,6 +30,7 @@ elif args==['radio','up']:
 elif args==['radio','peers']:
  print('02:00:00:00:00:02 rssi=-30')
 elif args[0]=='browse':
+ with Path(os.environ['HOME'],'browse.log').open('a') as f: f.write('browse\\n')
  print('ABCDEF123456   "Test-iPhone" ([fe80::2%4]:8770)')
 elif args[0]=='receive':
  log('receiving as "Test-PC" (abc) on [fe80::1]:8771, flags 0x89')
@@ -151,9 +152,9 @@ print(Path(os.environ['HOME'],'probe.pem').read_text())
             wait(live,lambda s:s["available"] and not s["enabled"])
             assert api("/owner/airdrop")["state"]=="ready"
             api("/owner/airdrop/enabled",{"enabled":True})
-            wait(live,lambda s:s["ready"])
-            api("/owner/airdrop/refresh",{})
             peers=wait(live,lambda s:not s["scanning"] and s["peers"])["peers"]
+            assert (root/"browse.log").read_text().splitlines()==["browse"]
+            assert not (root/"nmcli.log").exists()
             assert any(p["name"]=="Test-iPhone" and p["confirmed"] for p in peers)
             assert any(p["id"]=="02:00:00:00:00:02" for p in peers)
             import urllib.error
@@ -182,27 +183,26 @@ print(Path(os.environ['HOME'],'probe.pem').read_text())
             wait(live,lambda s:not s["enabled"] and not s["stopping"])
             (root/"channel-test").touch()
             api("/owner/airdrop/enabled",{"enabled":True})
-            wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
-            api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
-            wait(live,lambda s:s["ready"] and "Kanal 6" in s["status"])
+            wait(live,lambda s:s["ready"] and "Kanal 6" in s["status"] and not s["scanning"] and s["peers"])
+            assert (root/"browse.log").read_text().splitlines()==["browse","browse"]
             assert (root/"profile").read_text()=="temporary"
             api("/owner/airdrop/enabled",{"enabled":False})
             wait(live,lambda s:not s["enabled"] and not s["stopping"])
             assert (root/"profile").read_text()=="original" and not (root/"temporary-name").exists()
             # No compatible access point: never modify the profile.
             (root/"no-candidate").touch()
-            api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
+            api("/owner/airdrop/enabled",{"enabled":True})
             wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
             assert "Kein geeigneter Zugangspunkt" in api(live)["status"]
             assert not (root/"temporary-name").exists()
             (root/"no-candidate").unlink()
             # Activation can fail after Wi-Fi has already moved: rollback.
             (root/"activation-fails").touch()
-            api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
+            api("/owner/airdrop/enabled",{"enabled":True})
             wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
             assert (root/"profile").read_text()=="original" and not (root/"temporary-name").exists()
             assert "Exit-Code 2" in api(live)["status"] and "Test: WLAN-Verbindung" in api(live)["status"]
-            print("AirDrop automatic Wi-Fi channel: same SSID/security, channel 6, restoration, no candidate, activation failure passed")
+            print("AirDrop activation: automatic scan, automatic channel switch, restoration, no candidate, activation failure passed")
             print("AirDrop integration: radio, discovery, confirmation, receive, send, shutdown passed")
         except Exception:
             log.seek(0)

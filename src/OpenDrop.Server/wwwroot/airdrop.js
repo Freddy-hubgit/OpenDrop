@@ -22,11 +22,11 @@
     refresh.disabled = changing || !data.ready || data.scanning || data.sending || uploading;
     el('airdrop-help').hidden = data.available && data.enabled;
     live.textContent = data.channelSwitchSuggested && data.status.includes('AirDrop can only share channel')
-      ? 'Der aktuelle WLAN-Kanal ist für AirDrop nicht geeignet. OpenDrop kann einen passenden Zugangspunkt suchen.'
+      ? 'Der aktuelle WLAN-Kanal ist für AirDrop nicht geeignet. Der automatische Wechsel konnte nicht abgeschlossen werden.'
       : data.status;
     autoChannel.hidden = !data.channelSwitchSuggested || data.enabled || data.stopping || !data.available;
     autoChannel.disabled = changing;
-    el('airdrop-channel-hint').hidden = autoChannel.hidden;
+    el('airdrop-channel-hint').hidden = !data.available || data.enabled || data.stopping;
     toggle.title = data.enabled ? 'AirDrop ausschalten' : 'AirDrop einschalten';
     el('airdrop-scan-status').textContent = localError || data.scanStatus ||
       (data.ready ? 'Öffne AirDrop auf dem entsperrten Apple-Gerät und aktualisiere die Liste.' : '');

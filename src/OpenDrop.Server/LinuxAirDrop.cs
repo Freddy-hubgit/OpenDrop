@@ -128,6 +128,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
         Process? radio = null, receive = null;
         AirDropWifi? wifi = null;
         int? wifiChannel = null;
+        var switchAttempted = autoChannel;
         using var radioStop = new CancellationTokenSource();
         Task<int>? radioTask = null, receiveTask = null;
         var radioReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -144,15 +145,32 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
                 wifi = choice.lease; wifiChannel = choice.channel;
                 lock (gate) status = $"WLAN auf Kanal {wifiChannel}; AirDrop wird gestartet …";
             }
-            owner.Token.ThrowIfCancellationRequested();
-            radio = OwlyProcess.Start(executable, ["radio", "up"], options);
-            radioTask = OwlyProcess.ObserveAsync(radio, _ => { }, line =>
+            while (true)
             {
-                if (line.StartsWith("awdl0 is up:", StringComparison.Ordinal)) radioReady.TrySetResult();
-                else if (line.StartsWith("owly:", StringComparison.Ordinal)) radioError = line;
-            }, radioStop.Token);
-            var first = await Task.WhenAny(radioReady.Task, radioTask).WaitAsync(TimeSpan.FromSeconds(25), owner.Token);
-            if (first == radioTask) throw new InvalidOperationException(radioError ?? "Owly konnte die Funkverbindung nicht öffnen.");
+                owner.Token.ThrowIfCancellationRequested();
+                radioError = null;
+                radio = OwlyProcess.Start(executable, ["radio", "up"], options);
+                radioTask = OwlyProcess.ObserveAsync(radio, _ => { }, line =>
+                {
+                    if (line.StartsWith("awdl0 is up:", StringComparison.Ordinal)) radioReady.TrySetResult();
+                    else if (line.StartsWith("owly:", StringComparison.Ordinal)) radioError = line;
+                }, radioStop.Token);
+                var first = await Task.WhenAny(radioReady.Task, radioTask).WaitAsync(TimeSpan.FromSeconds(25), owner.Token);
+                if (first != radioTask) break;
+                if (switchAttempted || !AirDropWifi.IsChannelConflict(radioError))
+                    throw new InvalidOperationException(radioError ?? "Owly konnte die Funkverbindung nicht öffnen.");
+
+                // Only retry a reported channel conflict, and only once per explicit activation.
+                // The failed radio process has already exited before touching NetworkManager.
+                radio.Dispose(); radio = null; radioTask = null;
+                radioReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                switchAttempted = true;
+                owner.Token.ThrowIfCancellationRequested();
+                lock (gate) status = "WLAN-Kanal nicht geeignet · suche automatisch einen passenden Zugangspunkt …";
+                var choice = await AirDropWifi.PrepareAsync(executable, owner.Token);
+                wifi = choice.lease; wifiChannel = choice.channel;
+                lock (gate) status = $"WLAN auf Kanal {wifiChannel}; AirDrop wird gestartet …";
+            }
             owner.Token.ThrowIfCancellationRequested();
 
             receive = OwlyProcess.Start(executable, ["receive", "--name", Environment.MachineName, "--dir", inbox], options);
@@ -167,7 +185,16 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
             if (started != receiveReady.Task) throw new InvalidOperationException(receiveError ?? radioError ?? "AirDrop-Empfang konnte nicht gestartet werden.");
             lock (gate)
             {
-                if (!owner.IsCancellationRequested) { ready = true; channelSwitchSuggested = false; status = wifiChannel is null ? "Sichtbar · Empfang bereit" : $"Sichtbar · Empfang bereit · WLAN-Kanal {wifiChannel}"; }
+                if (!owner.IsCancellationRequested)
+                {
+                    ready = true;
+                    channelSwitchSuggested = false;
+                    status = wifiChannel is null ? "Sichtbar · Empfang bereit" : $"Sichtbar · Empfang bereit · WLAN-Kanal {wifiChannel}";
+                    // Start exactly one search once the radio and receiver are both ready.
+                    scanStatus = "Suche nach AirDrop-Geräten …";
+                    peers = [];
+                    scanTask = Task.Run(() => ScanAsync(executable, owner.Token));
+                }
             }
             await Task.WhenAny(radioTask, receiveTask);
             if (!owner.IsCancellationRequested) failure = receiveError ?? radioError ?? "AirDrop-Verbindung wurde beendet.";
@@ -208,7 +235,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
             }
             lock (gate)
             {
-                channelSwitchSuggested = AirDropWifi.IsChannelConflict(failure) || (autoChannel && failure is not null);
+                channelSwitchSuggested = AirDropWifi.IsChannelConflict(failure) || (switchAttempted && failure is not null);
                 receiver = null; session = null; peers = []; sender = null; offer = [];
                 scanTask = sendTask = null;
                 status = failure ?? "Ausgeschaltet";
