@@ -97,6 +97,7 @@
             <p>Übertragung im gleichen WLAN, ohne Internetdienst.</p>
             <div class="qr-tile" id="local-qr-tile" hidden><img id="local-qr" alt="Lokale OpenDrop-Einladung" width="224" height="224"></div>
             <p id="status" role="status">Einladung wird geladen …</p>
+            <button type="button" id="local-https-setup" hidden>Lokales HTTPS einrichten</button>
             <div class="actions">
               <button id="local-qr-toggle" type="button" aria-controls="local-qr-tile" aria-expanded="false" hidden>QR-Code ausblenden</button>
               <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
@@ -283,7 +284,9 @@
           <div class="card" id="settings-browser-card">
             <h2>Handy-Browser im WLAN</h2>
             <p id="settings-browser-status" role="status"></p>
-            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend OpenDrop in der Übersicht und öffne „Direkttransfer → Offline“.</p>
+            <p id="settings-browser-path" class="settings-path" hidden></p>
+            <p id="settings-browser-copy-status" role="status"></p>
+            <p>Übertrage nur das öffentliche OpenDrop-Stammzertifikat auf dein eigenes Android-Gerät oder das OpenDrop-Profil auf dein iPhone. Installiere es nur, wenn du deinem PC vertraust. Entferne das Zertifikat am Handy, wenn du es nicht mehr benötigst. Aktiviere auf dem Laptop anschließend OpenDrop in der Übersicht und öffne „Direkttransfer → Offline“.</p>
             <div class="actions">
               <button id="settings-browser-https" type="button" disabled>Lokales HTTPS einrichten</button>
               <button id="settings-browser-certificates" class="secondary-button" type="button" disabled>Zertifikatsdateien öffnen</button>

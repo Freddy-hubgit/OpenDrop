@@ -51,6 +51,17 @@ curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data 
 [[ "$(cat "$tmp/config/receive-folder.txt")" == "$tmp/received" ]]
 [[ -d "$tmp/received" ]]
 echo 'Linux settings and Quick Share API smoke test: OK'
+# Local HTTPS setup is opt-in. The root private key must never be readable by other users.
+curl -fsS "$url/owner/settings/browser-https" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["available"] and not d["enabled"] and not d["active"]'
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data '{"enabled":true}' "$url/owner/settings/browser-https")" == 404 ]]
+curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data '{"enabled":true}' "$url/owner/settings/browser-https" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["enabled"] and not d["active"]'
+[[ "$(stat -c '%a' "$tmp/config/Browser-HTTPS-private/root-key.pem")" == 600 ]]
+[[ "$(stat -c '%a' "$tmp/config/Browser-HTTPS-private")" == 700 ]]
+openssl x509 -in "$tmp/config/Browser-HTTPS/OpenDrop-Stammzertifikat.cer" -inform DER -noout
+[[ -s "$tmp/config/Browser-HTTPS/OpenDrop-iPhone.mobileconfig" ]]
+curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data '{"enabled":false}' "$url/owner/settings/browser-https" | python -c 'import json,sys; assert not json.load(sys.stdin)["enabled"]'
+echo 'Linux local HTTPS setup and private key permissions: OK'
+
 
 
 # The installation UI is enabled only in the managed per-user directory.

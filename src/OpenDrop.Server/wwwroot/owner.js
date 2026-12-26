@@ -7,6 +7,11 @@ let refreshSequence = 0;
 const renewInvite = document.querySelector('#renew-invite');
 const renewStatus = document.querySelector('#renew-status');
 const localQrDisclosure = createQrDisclosure(document.querySelector('#local-qr-tile'), document.querySelector('#local-qr-toggle'));
+const localHttpsSetup = document.querySelector('#local-https-setup');
+localHttpsSetup.addEventListener('click', () => {
+  document.querySelector('[aria-controls="settings-view"]').click();
+  document.querySelector('#settings-browser-card').scrollIntoView({block: 'center'});
+});
 
 async function refresh() {
   clearTimeout(refreshTimer);
@@ -31,12 +36,13 @@ async function refresh() {
 
     const expiry = new Date(data.expiresAt).toLocaleTimeString();
     const localOnly = new URL(data.invitation).hostname === '127.0.0.1';
+    localHttpsSetup.hidden = !localOnly;
     status.textContent = expired
       ? 'Einladung abgelaufen. Erneuere die Einladung für eine neue Einladung.'
       : localOnly
         ? (data.appOnlyTls
             ? 'Für Windows-Übertragungen die WLAN-Sichtbarkeit einschalten und die Windows-Einladung kopieren. Gültig bis ' + expiry + '.'
-            : 'Nur auf diesem PC erreichbar. Einladung gültig bis ' + expiry + '.')
+            : 'Nur auf diesem PC erreichbar. Richte lokales HTTPS für einen WLAN-QR-Code ein.')
         : data.browserTls && !data.visible
           ? 'Aktiviere OpenDrop in der Übersicht, bevor du den Link mit dem Handy öffnest.'
           : 'Im gleichen WLAN öffnen. Einladung gültig bis ' + expiry + '.';
@@ -92,6 +98,7 @@ async function refresh() {
     status.textContent = 'Der Empfangsserver ist momentan nicht erreichbar.';
     document.querySelector('#overview-status').textContent = 'Empfangsserver nicht erreichbar';
     localQrDisclosure.setAvailable(false);
+    localHttpsSetup.hidden = true;
   } finally {
     if (sequence === refreshSequence) refreshTimer = window.setTimeout(refresh, 2500);
   }

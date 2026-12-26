@@ -102,9 +102,10 @@ var friendDirectory = settings["FriendDirectory"] ?? Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows");
 var desktopTls = false;
 var browserTls = false;
+string? browserTlsError = null;
+var linuxBrowserCertificate = OperatingSystem.IsLinux() && settings["LanIp"] is null ? new LinuxBrowserCertificate(friendDirectory) : null;
 #if OPENDROP_DESKTOP
 var browserCertificate = settings["LanIp"] is null ? new BrowserCertificate(friendDirectory) : null;
-string? browserTlsError = null;
 if (lanAddress is null && PeerCertificate.FindWifiAddress() is { } wifiAddress)
 {
     if (browserCertificate?.Enabled == true)
@@ -125,6 +126,24 @@ if (lanAddress is null && PeerCertificate.FindWifiAddress() is { } wifiAddress)
     desktopTls = true;
 }
 #endif
+if (OperatingSystem.IsLinux() && linuxBrowserCertificate?.Enabled == true && lanAddress is null)
+{
+    if (PeerCertificate.FindWifiAddress() is { } address)
+    {
+        try
+        {
+            certificate = linuxBrowserCertificate.CreateServerCertificate(address);
+            browserTls = desktopTls = true;
+            lanAddress = address;
+            transferUrl = new UriBuilder("https", address.ToString(), port).Uri.GetLeftPart(UriPartial.Authority);
+        }
+        catch (Exception error) when (error is CryptographicException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            browserTlsError = "Das lokale HTTPS-Zertifikat konnte nicht geladen werden.";
+        }
+    }
+    else browserTlsError = "Kein WLAN mit privater IPv4-Adresse verbunden.";
+}
 var appOnlyTls = desktopTls && !browserTls;
 using var tlsCertificate = certificate;
 var allowedLanHost = new Uri(transferUrl).Host;
@@ -249,6 +268,35 @@ app.MapGet("/owner/settings/platform", (HttpContext context) =>
 });
 if (OperatingSystem.IsLinux())
 {
+    object BrowserHttpsState() => new
+    {
+        available = linuxBrowserCertificate is not null,
+        enabled = linuxBrowserCertificate?.Enabled == true,
+        active = browserTls,
+        error = browserTlsError,
+        certificateFolder = linuxBrowserCertificate?.Folder
+    };
+    var browserHttpsGate = new object();
+    app.MapGet("/owner/settings/browser-https", (HttpContext context) =>
+        IsOwner(context) ? Results.Ok(BrowserHttpsState()) : Results.NotFound());
+    app.MapPost("/owner/settings/browser-https", (HttpContext context, LinuxBrowserHttpsPreference preference) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        if (linuxBrowserCertificate is null) return Results.Conflict("HTTPS wird beim Start vorgegeben.");
+        lock (browserHttpsGate)
+        {
+            try
+            {
+                if (preference.Enabled) linuxBrowserCertificate.Enable();
+                else { linuxBrowserCertificate.Disable(); nearby.SetVisibility(false); }
+                return Results.Ok(BrowserHttpsState());
+            }
+            catch (Exception error) when (error is CryptographicException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return Results.Problem("Lokales HTTPS konnte nicht eingerichtet werden. Prüfe die Dateiberechtigungen.", statusCode: 500);
+            }
+        }
+    });
     app.MapPost("/owner/settings/folder", (HttpContext context, LinuxFolderPreference preference) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();
@@ -769,6 +817,7 @@ static bool IsOwner(HttpContext context) =>
     IPAddress.IsLoopback(remote);
 
 internal sealed record LinuxFolderPreference(string Folder);
+internal sealed record LinuxBrowserHttpsPreference(bool Enabled);
 internal sealed record QuickSharePreference(bool Enabled);
 internal sealed record OnlineReceipt(string SessionId, string Name, long Bytes, bool IsOutgoing);
 internal sealed record QuickTile(bool Enabled);

@@ -62,8 +62,59 @@ if (desktop) {
     if (data.platform !== 'Linux') return;
 
     el('settings-navigation').hidden = false;
-    el('settings-browser-card').hidden = true;
+    el('settings-browser-card').hidden = false;
+    void configureLinuxBrowserHttps();
     el('settings-taskbar-card').hidden = true;
+
+    async function configureLinuxBrowserHttps() {
+      const button = el('settings-browser-https');
+      const copy = el('settings-browser-certificates');
+      const note = el('settings-browser-status');
+      const path = el('settings-browser-path');
+      let state;
+      function draw(value) {
+        state = value;
+        button.disabled = !value.available;
+        button.textContent = value.enabled ? 'Lokales HTTPS ausschalten' : 'Lokales HTTPS einrichten';
+        copy.disabled = !value.enabled || !value.certificateFolder;
+        copy.textContent = 'Zertifikatordner kopieren';
+        path.hidden = !value.enabled || !value.certificateFolder;
+        path.textContent = value.certificateFolder ?? '';
+        note.textContent = !value.available ? 'HTTPS wird über die Startkonfiguration vorgegeben.' :
+          value.enabled !== value.active ? (value.error ?? 'Beende OpenDrop vollständig und starte es erneut. Verbinde den Laptop mit dem WLAN.') :
+          value.active ? 'Lokales HTTPS ist aktiv. Aktiviere OpenDrop in der Übersicht, um die Offline-Einladung anzuzeigen.' :
+            'Lokales HTTPS ist ausgeschaltet.';
+      }
+      try {
+        const response = await fetch('/owner/settings/browser-https', {cache: 'no-store'});
+        if (!response.ok) throw new Error();
+        draw(await response.json());
+      } catch {
+        note.textContent = 'HTTPS-Konfiguration nicht verfügbar.';
+        return;
+      }
+      button.addEventListener('click', async () => {
+        if (!window.confirm(state.enabled ? 'Lokales HTTPS ausschalten? Die Änderung gilt nach einem Neustart von OpenDrop.' :
+          'Ein lokales Zertifikat für deinen PC erstellen? Installiere danach nur dessen öffentliches Stammzertifikat auf deinem eigenen Handy und starte OpenDrop neu.')) return;
+        button.disabled = true;
+        try {
+          const response = await fetch('/owner/settings/browser-https', {
+            method:'POST', headers:{...headers,'Content-Type':'application/json'},
+            body:JSON.stringify({enabled:!state.enabled})
+          });
+          if (!response.ok) throw new Error();
+          draw(await response.json());
+          note.textContent = 'Gespeichert. Beende OpenDrop vollständig und starte es erneut.';
+        } catch { note.textContent = 'HTTPS-Konfiguration konnte nicht gespeichert werden.'; }
+        finally { button.disabled = !state.available; }
+      });
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(state.certificateFolder);
+          el('settings-browser-copy-status').textContent = 'Ordnerpfad kopiert.';
+        } catch { el('settings-browser-copy-status').textContent = 'Kopieren nicht möglich. Verwende den oben angezeigten Pfad.'; }
+      });
+    }
     el('settings-version').textContent = 'Version ' + data.version + ' · ' + label;
     el('settings-folder-path').textContent = data.receiveFolder;
     const note = el('settings-folder-note');
