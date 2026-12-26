@@ -8,7 +8,7 @@ desktopSend?.addEventListener('message', ({ data }) => {
   if (data?.type !== 'explorer-send-file') return;
   document.querySelector('#explorer-send-file').textContent = data.name ? 'Zum Senden ausgewählt: ' + data.name : '';
   explorerSend.hidden = !data.name;
-  if (data.name && data.navigate) document.querySelector('[aria-controls="devices-view"]').click();
+  if (data.name && data.navigate) document.querySelector('[aria-controls="receive-view"]').click();
 });
 document.querySelector('#explorer-send-clear').onclick = () => desktopSend?.postMessage('explorer-send-clear');
 
@@ -150,7 +150,7 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
 
 let quickPeerSnapshot = '';
 
-const quickShareView = document.querySelector('#devices-view');
+const quickShareView = document.querySelector('#receive-view');
 const quickSharePanel = document.querySelector('#quick-share-send');
 const quickShareHint = document.querySelector('#quick-share-hint');
 let quickShareHintTimer;
@@ -491,3 +491,4 @@ document.querySelector('#copy-invite').addEventListener('click', async () => {
   }
 });
 pollNearby();
+

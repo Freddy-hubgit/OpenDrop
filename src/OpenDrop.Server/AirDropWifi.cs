@@ -28,7 +28,7 @@ internal sealed class AirDropWifi(string device, string original, string tempora
     }
 
     // nmcli terse mode escapes ':' and '\'. Never split a BSSID or an SSID on escaped colons.
-    private static string[] Fields(string line)
+    internal static string[] Fields(string line)
     {
         var fields = new List<string>();
         var value = new StringBuilder();
@@ -149,3 +149,4 @@ internal sealed class AirDropWifi(string device, string original, string tempora
         { return !cloned && !activationAttempted; }
     }
 }
+

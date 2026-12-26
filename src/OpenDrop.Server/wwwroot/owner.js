@@ -37,9 +37,19 @@ async function refresh() {
             ? 'Für Windows-Übertragungen die WLAN-Sichtbarkeit einschalten und die Windows-Einladung kopieren. Gültig bis ' + expiry + '.'
             : 'Nur auf diesem PC erreichbar. Einladung gültig bis ' + expiry + '.')
         : data.browserTls && !data.visible
-          ? 'Aktiviere unter „Geräte in der Nähe“ die WLAN-Sichtbarkeit, bevor du den Link mit dem Handy öffnest.'
+          ? 'Aktiviere OpenDrop in der Übersicht, bevor du den Link mit dem Handy öffnest.'
           : 'Im gleichen WLAN öffnen. Einladung gültig bis ' + expiry + '.';
 
+    const qrTile = document.querySelector('#local-qr-tile');
+    const qr = document.querySelector('#local-qr');
+    const qrAvailable = !expired && !localOnly && canOpen;
+    qrTile.hidden = !qrAvailable;
+    if (qrAvailable && qr.dataset.generation !== String(data.generation)) {
+      qr.dataset.generation = String(data.generation);
+      qr.src = '/owner/qr.png?v=' + encodeURIComponent(data.generation);
+    }
+    if (!qrAvailable) { qr.removeAttribute('src'); delete qr.dataset.generation; }
+    document.querySelector('#overview-status').textContent = 'Empfangsserver bereit';
     document.querySelector('#folder').textContent = data.inbox;
     document.querySelector('#history-save-warning').hidden = !data.historySaveFailed;
     const snapshot = JSON.stringify(data.receipts);
@@ -78,6 +88,8 @@ async function refresh() {
     invite.hidden = true;
     document.querySelector('#copy-invite').hidden = true;
     status.textContent = 'Der Empfangsserver ist momentan nicht erreichbar.';
+    document.querySelector('#overview-status').textContent = 'Empfangsserver nicht erreichbar';
+    document.querySelector('#local-qr-tile').hidden = true;
   } finally {
     if (sequence === refreshSequence) refreshTimer = window.setTimeout(refresh, 2500);
   }
@@ -154,7 +166,7 @@ checkAirDrop.addEventListener('click', async () => {
       airDropReadiness.replaceChildren(
         airDropRow(result.installed ? 'Owly ist installiert.' : 'Owly fehlt.', result.installed ? 'ok' : 'blocked'),
         airDropRow(result.state === 'ready' ? 'WLAN-Karte laut Owly einsatzbereit.' : 'Funkzugang nicht bestätigt.', result.state === 'ready' ? 'ok' : 'warning'),
-        airDropRow('Empfangen und Senden stehen unter „Geräte in der Nähe“ zur Verfügung.', result.installed ? 'ok' : 'warning'));
+        airDropRow('Empfangen und Senden stehen in der Übersicht zur Verfügung.', result.installed ? 'ok' : 'warning'));
       airDropAdapters.replaceChildren(...(result.adapters.length
         ? result.adapters.map(adapter => airDropRow(adapter, 'ok'))
         : [airDropRow('Kein WLAN-Adapter über sysfs gefunden.', 'warning')]));
@@ -225,3 +237,4 @@ checkAirDrop.addEventListener('click', async () => {
     checkAirDrop.disabled = false;
   }
 });
+

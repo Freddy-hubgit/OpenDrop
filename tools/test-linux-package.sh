@@ -87,12 +87,18 @@ python - "$tmp/owner.html" <<'PYHTML'
 import sys
 from pathlib import Path
 html = Path(sys.argv[1]).read_text()
-receive = html.split('<section id="receive-view"', 1)[1].split('<section id="devices-view"', 1)[0]
+receive = html.split('<section id="receive-view"', 1)[1].split('<section id="friends-view"', 1)[0]
 assert 'id="online-transfer-panel"' in receive
 assert 'id="online-qr"' in receive
+assert 'id="local-qr"' in receive
+assert 'id="overview-channel"' in receive
+assert 'id="nearby-devices"' in receive
+assert 'id="quick-share-peers"' in receive
+assert 'id="airdrop-peers"' in receive
 assert 'id="qr"' not in receive
 assert 'href="/online.html"' not in html
 PYHTML
+curl -fsS "$url/owner/device-status" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["name"] and "ssid" in d and "channel" in d'
 curl -fsS "$url/owner/online/config" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["configured"] and d["automatic"] and d["url"] == "https://ngdvrtmkcxtapjpqpuoh.supabase.co/functions/v1/opendrop-relay"'
 config=$(python -c 'import json; print(json.dumps({"url":"https://example.invalid/functions/v1/opendrop-relay","adminKey":"a"*64}))')
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$config" "$url/owner/online/config")" == 404 ]]
@@ -113,3 +119,4 @@ assert a["method"]=="Online"
 assert (pathlib.Path(sys.argv[3])/a["storedName"]).read_bytes()==b"test"
 PYSAVE
 echo 'Online configuration, owner authorization and receive save: OK'
+

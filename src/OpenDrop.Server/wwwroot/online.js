@@ -217,6 +217,15 @@ get('new-session').addEventListener('click', async () => {
     if (!response.ok) throw new Error(data.detail ?? 'Die Einladung konnte nicht erstellt werden.');
     await start(data, 'desktop');
     get('qr').src = 'data:image/png;base64,' + data.qr;
+    if (inline) {
+      get('copy').disabled = !data.invitation;
+      get('copy').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(data.invitation);
+          get('copy-status').textContent = 'Einladungslink kopiert.';
+        } catch { get('copy-status').textContent = 'Link konnte nicht kopiert werden.'; }
+      };
+    }
     get('invite').hidden = false;
     get('create').hidden = true;
     if (inline) get('configuration').hidden = true;
@@ -292,3 +301,4 @@ if (onDesktop && inline) {
   start({ ...fields, expiresAt: Number(fields.expiresAt) }, 'phone')
     .catch(error => { get('status').textContent = error.message || 'Einladung konnte nicht geöffnet werden.'; });
 }
+

@@ -82,7 +82,7 @@ internal sealed record AirDropStatus(string State, string Message, string[] Adap
 }
 
 internal sealed record WlanInterface(Guid Id, string Description, int State, uint? OperationMode,
-    uint? Channel, uint OperationModeError, uint ChannelError);
+    uint? Channel, uint OperationModeError, uint ChannelError, string? Ssid = null);
 
 internal static class NativeWifi
 {
@@ -104,7 +104,8 @@ internal static class NativeWifi
                     var id = item.Id;
                     var mode = Query(client, ref id, 12, out var modeError);
                     var channel = Query(client, ref id, 8, out var channelError);
-                    result[index] = new(id, item.Description, item.State, mode, channel, modeError, channelError);
+                    result[index] = new(id, item.Description, item.State, mode, channel, modeError, channelError,
+                        item.State == 1 ? QuerySsid(client, ref id) : null);
                 }
                 return result;
             }
@@ -123,6 +124,25 @@ internal static class NativeWifi
                 return unchecked((uint)Marshal.ReadInt32(data));
             error = 13;
             return null;
+        }
+        finally { if (data != IntPtr.Zero) WlanFreeMemory(data); }
+    }
+
+    // WLAN_CONNECTION_ATTRIBUTES: two DWORDs, a 256-WCHAR profile name,
+    // then WLAN_ASSOCIATION_ATTRIBUTES beginning with DOT11_SSID.
+    private static string? QuerySsid(IntPtr client, ref Guid id)
+    {
+        const int ssidOffset = 8 + 256 * 2;
+        var error = WlanQueryInterface(client, ref id, 7, IntPtr.Zero, out var length, out var data, out _);
+        if (error != 0) return null;
+        try
+        {
+            if (data == IntPtr.Zero || length < ssidOffset + 36) return null;
+            var count = Marshal.ReadInt32(data, ssidOffset);
+            if (count is <= 0 or > 32) return null;
+            var bytes = new byte[count];
+            Marshal.Copy(IntPtr.Add(data, ssidOffset + 4), bytes, 0, count);
+            return Encoding.UTF8.GetString(bytes);
         }
         finally { if (data != IntPtr.Zero) WlanFreeMemory(data); }
     }
@@ -146,3 +166,4 @@ internal static class NativeWifi
     [DllImport("wlanapi.dll")] private static extern void WlanFreeMemory(IntPtr memory);
     [DllImport("wlanapi.dll")] private static extern uint WlanCloseHandle(IntPtr client, IntPtr reserved);
 }
+

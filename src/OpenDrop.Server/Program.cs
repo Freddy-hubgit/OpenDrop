@@ -226,6 +226,12 @@ app.UseStaticFiles();
 app.MapGet("/owner", (HttpContext context) =>
     IsOwner(context) ? Results.File(Path.Combine(app.Environment.ContentRootPath, "owner.html"),
         "text/html; charset=utf-8") : Results.NotFound());
+app.MapGet("/owner/device-status", async (HttpContext context) =>
+{
+    if (!IsOwner(context)) return Results.NotFound();
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(await DashboardDeviceStatus.ReadAsync(context.RequestAborted));
+});
 app.MapGet("/owner/settings/platform", (HttpContext context) =>
 {
     if (!IsOwner(context)) return Results.NotFound();
@@ -769,3 +775,4 @@ internal sealed record QuickTile(bool Enabled);
 internal sealed record QuickMode(string Mode);
 internal sealed record Invitation(string Url, string DesktopUrl, byte[] TokenBytes,
     DateTimeOffset ExpiresAt, Guid Generation, byte[] Qr);
+

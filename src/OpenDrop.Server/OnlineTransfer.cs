@@ -150,7 +150,7 @@ internal sealed partial class OnlineTransfer
                 $"&token={session.Phone}&secret={secret}&expiresAt={session.ExpiresAt}";
             var qr = PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 6);
             return Results.Ok(new { relay = BaseUrl, id = session.Id, token = session.Desktop, secret,
-                expiresAt = session.ExpiresAt, qr = Convert.ToBase64String(qr) });
+                expiresAt = session.ExpiresAt, invitation = url, qr = Convert.ToBase64String(qr) });
         }
         catch (Exception error) when (error is HttpRequestException or JsonException ||
             error is OperationCanceledException && !cancellation.IsCancellationRequested)
@@ -167,3 +167,4 @@ internal sealed partial class OnlineTransfer
     [GeneratedRegex(@"\A[a-f0-9]{32}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Id();
 }
+

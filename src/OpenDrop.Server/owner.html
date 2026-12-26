@@ -17,10 +17,9 @@
 <body class="dashboard">
   <div class="workspace">
     <aside class="sidebar">
-      <div class="brand"><button class="brand-mark" id="home-button" type="button" aria-label="Zur Empfangsseite" title="Zur Empfangsseite">⌂</button><span>OpenDrop<small id="platform-label">OpenDrop</small></span></div>
+      <div class="brand"><button class="brand-mark" id="home-button" type="button" aria-label="Zur Übersicht" title="Zur Übersicht">⌂</button><span>OpenDrop<small id="platform-label">OpenDrop</small></span></div>
       <nav class="navigation" aria-label="App-Menü">
-        <button type="button" aria-controls="receive-view" aria-current="page"><span aria-hidden="true">↓</span>Empfangen</button>
-        <button type="button" aria-controls="devices-view"><span aria-hidden="true">◎</span>Geräte in der Nähe</button>
+        <button type="button" aria-controls="receive-view" aria-current="page"><span aria-hidden="true">↓</span>Übersicht</button>
         <button type="button" aria-controls="friends-view"><span aria-hidden="true">♡</span>Freunde</button>
         <button type="button" aria-controls="history-view"><span aria-hidden="true">≡</span>Übertragungen</button>
         <button type="button" aria-controls="diagnostics-view"><span aria-hidden="true">⌁</span>AirDrop-Diagnose</button>
@@ -29,9 +28,24 @@
     </aside>
     <main>
       <section id="receive-view" aria-labelledby="receive-heading">
-        <h1 id="receive-heading" tabindex="-1">Dateien empfangen</h1>
-        <section id="online-transfer-panel" class="card" aria-labelledby="online-heading">
-          <h2 id="online-heading">Online-Transfer</h2>
+        <div class="overview-heading">
+          <h1 id="receive-heading" tabindex="-1">OpenDrop</h1>
+          <p id="overview-status" role="status">Server wird geprüft …</p>
+        </div>
+        <div class="overview-info card">
+          <div><small>Aktueller Gerätename</small><strong id="overview-device">Wird geladen …</strong></div>
+          <div><small>Aktuelles WLAN</small><strong id="overview-wifi">Wird geladen …</strong><span id="overview-channel">Kanal: —</span></div>
+          <div><small>Aktueller Empfangsordner</small><strong id="folder">Wird geladen …</strong></div>
+        </div>
+        <div class="overview-grid">
+        <section class="card direct-card" aria-labelledby="direct-heading">
+          <h2 id="direct-heading">Direkttransfer</h2>
+          <div class="direct-tabs" role="group" aria-label="Transferart">
+            <button type="button" id="direct-online" aria-pressed="true" aria-controls="online-transfer-panel">Online</button>
+            <button type="button" id="direct-offline" aria-pressed="false" aria-controls="local-transfer-panel">Offline</button>
+          </div>
+        <section id="online-transfer-panel" class="direct-panel" aria-labelledby="online-heading">
+          <h3 id="online-heading">Online-Transfer</h3>
           <p>Übertrage Dateien auch außerhalb deines WLANs. Ende-zu-Ende verschlüsselt, bis ca. 50 MB (je nach Dienst) pro Richtung.</p>
           <p id="online-status" role="status">Online-Dienst wird geprüft …</p>
           <details id="online-configuration" class="online-configuration" hidden>
@@ -54,7 +68,7 @@
             <div>
               <h2>Am Handy scannen</h2>
               <p>Lass beide Seiten bis zum Abschluss der Übertragung geöffnet.</p>
-              <div class="actions"><button id="online-reset" class="secondary-button" type="button">Neue Einladung</button></div>
+              <div class="actions"><button id="online-copy" type="button">Link kopieren</button><button id="online-reset" type="button">Erneuern</button></div><p id="online-copy-status" role="status"></p>
             </div>
           </section>
           <section id="online-transfer" class="online-transfer-grid" hidden>
@@ -77,13 +91,21 @@
             </div>
           </section>
         </section>
-        <div class="folder-card card">
-          <h2>Empfangsordner</h2>
-          <p id="folder"></p>
-        </div>
-      </section>
-      <section id="devices-view" aria-labelledby="nearby-heading" hidden>
-        <h1 id="nearby-heading" tabindex="-1">Geräte in der Nähe</h1>
+          <section id="local-transfer-panel" class="direct-panel" hidden aria-labelledby="local-transfer-heading">
+            <h3 id="local-transfer-heading">Lokaler Transfer</h3>
+            <p>Übertragung im gleichen WLAN, ohne Internetdienst.</p>
+            <div class="qr-tile" id="local-qr-tile" hidden><img id="local-qr" alt="Lokale OpenDrop-Einladung" width="224" height="224"></div>
+            <p id="status" role="status">Einladung wird geladen …</p>
+            <div class="actions">
+              <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
+              <a class="button-link" id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
+              <button id="renew-invite" type="button">Erneuern</button>
+            </div>
+            <p id="copy-status" role="status"></p>
+            <p id="renew-status" role="status"></p>
+          </section>
+        </section>
+        <div id="devices-view" class="protocol-grid" aria-label="Geräte in der Nähe">
         <section class="card nearby-card" aria-labelledby="opendrop-nearby-heading">
           <header class="protocol-header">
             <div class="protocol-title"><div><h2 id="opendrop-nearby-heading">OpenDrop</h2><p>Computer im gleichen WLAN</p></div></div>
@@ -100,19 +122,9 @@
             <button>Verbinden</button>
             <p id="connect-status" role="status"></p>
           </form>
-          <details class="online-configuration">
-            <summary>Lokale Einladung</summary>
-            <p id="status" role="status">Einladung wird geladen …</p>
-            <div class="actions">
-              <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
-              <a class="button-link" id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
-              <button id="renew-invite" class="secondary-button" type="button">Einladung erneuern</button>
-            </div>
-            <p id="copy-status" role="status"></p>
-            <p id="renew-status" role="status"></p>
-          </details>
+
         </section>
-        <section class="card folder-card nearby-card" aria-labelledby="quick-share-nearby-heading">
+        <section class="card nearby-card" aria-labelledby="quick-share-nearby-heading">
           <header class="protocol-header">
             <div class="protocol-title"><div><h2 id="quick-share-nearby-heading">Quick Share</h2><p>Android und kompatible Geräte · unabhängig von OpenDrop</p></div></div>
             <div class="protocol-actions">
@@ -170,6 +182,8 @@
           </div>
         </section>
 
+        </div>
+        </div>
       </section>
       <section id="friends-view" aria-labelledby="friends-heading" hidden>
         <h1 id="friends-heading" tabindex="-1">Freunde</h1>
@@ -251,7 +265,7 @@
           <div class="card" id="settings-browser-card">
             <h2>Handy-Browser im WLAN</h2>
             <p id="settings-browser-status" role="status"></p>
-            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend OpenDrop unter „Geräte in der Nähe“ und kopiere den Einladungslink unter „Geräte in der Nähe → Lokale Einladung“.</p>
+            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend OpenDrop in der Übersicht und öffne „Direkttransfer → Offline“.</p>
             <div class="actions">
               <button id="settings-browser-https" type="button" disabled>Lokales HTTPS einrichten</button>
               <button id="settings-browser-certificates" class="secondary-button" type="button" disabled>Zertifikatsdateien öffnen</button>
@@ -294,3 +308,4 @@
   </div>
 </body>
 </html>
+
