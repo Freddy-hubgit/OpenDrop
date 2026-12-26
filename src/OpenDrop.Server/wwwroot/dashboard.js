@@ -40,3 +40,28 @@ async function updateOverview() {
   } finally { setTimeout(updateOverview, 10000); }
 }
 void updateOverview();
+
+// Presentation only: keep the current invitation and transfer session alive.
+function createQrDisclosure(tile, button) {
+  let available = false;
+  let expanded = true;
+  function render() {
+    const shown = available && expanded;
+    tile.hidden = !shown;
+    button.hidden = !available;
+    button.setAttribute('aria-expanded', String(shown));
+    button.textContent = expanded ? 'QR-Code ausblenden' : 'QR-Code anzeigen';
+  }
+  button.addEventListener('click', () => {
+    if (!available) return;
+    expanded = !expanded;
+    render();
+  });
+  render();
+  return {
+    setAvailable(value) {
+      available = Boolean(value);
+      render();
+    }
+  };
+}

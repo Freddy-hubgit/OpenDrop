@@ -1,5 +1,6 @@
 const inline = Boolean(document.getElementById('online-transfer-panel'));
 const get = id => document.getElementById(inline ? 'online-' + id : id);
+const onlineQrDisclosure = inline ? createQrDisclosure(get('qr-tile'), get('qr-toggle')) : null;
 const legacyMaxFile = 16 * 1024 * 1024;
 const maxFile = 50_000_000 - 1054;
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -67,6 +68,7 @@ async function poll() {
   if (!session) return;
   for (const [direction, file] of pendingHistory) void recordHistory(direction, file);
   if (Date.now() >= session.expiresAt) {
+    onlineQrDisclosure?.setAvailable(false);
     get('status').textContent = 'Die Einladung ist abgelaufen.';
     get('send-button').disabled = true;
     get('receive').disabled = true;
@@ -226,6 +228,7 @@ get('new-session').addEventListener('click', async () => {
         } catch { get('copy-status').textContent = 'Link konnte nicht kopiert werden.'; }
       };
     }
+    onlineQrDisclosure?.setAvailable(true);
     get('invite').hidden = false;
     get('create').hidden = true;
     if (inline) get('configuration').hidden = true;

@@ -65,11 +65,11 @@
             <div class="actions"><button id="online-new-session" type="button">Handy per QR-Code verbinden</button></div>
           </section>
           <section id="online-invite" class="online-session" hidden>
-            <div class="qr-tile"><img id="online-qr" alt="Online-Transfer-Einladung" width="224" height="224"></div>
+            <div id="online-qr-tile" class="qr-tile"><img id="online-qr" alt="Online-Transfer-Einladung" width="224" height="224"></div>
             <div>
-              <h2>Am Handy scannen</h2>
+              <h2>Online-Einladung</h2>
               <p>Lass beide Seiten bis zum Abschluss der Übertragung geöffnet.</p>
-              <div class="actions"><button id="online-copy" type="button">Link kopieren</button><button id="online-reset" type="button">Erneuern</button></div><p id="online-copy-status" role="status"></p>
+              <div class="actions"><button id="online-qr-toggle" type="button" aria-controls="online-qr-tile" aria-expanded="false" hidden>QR-Code ausblenden</button><button id="online-copy" type="button">Link kopieren</button><button id="online-reset" type="button">Erneuern</button></div><p id="online-copy-status" role="status"></p>
             </div>
           </section>
           <section id="online-transfer" class="online-transfer-grid" hidden>
@@ -98,6 +98,7 @@
             <div class="qr-tile" id="local-qr-tile" hidden><img id="local-qr" alt="Lokale OpenDrop-Einladung" width="224" height="224"></div>
             <p id="status" role="status">Einladung wird geladen …</p>
             <div class="actions">
+              <button id="local-qr-toggle" type="button" aria-controls="local-qr-tile" aria-expanded="false" hidden>QR-Code ausblenden</button>
               <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
               <a class="button-link" id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
               <button id="renew-invite" type="button">Erneuern</button>

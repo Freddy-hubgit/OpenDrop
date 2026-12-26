@@ -239,3 +239,5 @@ body.dashboard { --background:#17161d; --surface:#20202b; --accent:#d3b9f4; }
 .overview-grid .protocol-title { min-height:2.9rem; }
 .workspace #devices-view .protocol-actions button { width:100%; justify-self:stretch; }
 @media(max-width:750px) { .overview-info { grid-template-columns:minmax(0,1fr); } .overview-grid .protocol-title { min-height:0; } }
+
+.direct-panel .online-session:has(.qr-tile[hidden]) { grid-template-columns:minmax(0,1fr); }

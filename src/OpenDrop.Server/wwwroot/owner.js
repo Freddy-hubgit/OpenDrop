@@ -6,6 +6,7 @@ let refreshTimer;
 let refreshSequence = 0;
 const renewInvite = document.querySelector('#renew-invite');
 const renewStatus = document.querySelector('#renew-status');
+const localQrDisclosure = createQrDisclosure(document.querySelector('#local-qr-tile'), document.querySelector('#local-qr-toggle'));
 
 async function refresh() {
   clearTimeout(refreshTimer);
@@ -40,10 +41,9 @@ async function refresh() {
           ? 'Aktiviere OpenDrop in der Übersicht, bevor du den Link mit dem Handy öffnest.'
           : 'Im gleichen WLAN öffnen. Einladung gültig bis ' + expiry + '.';
 
-    const qrTile = document.querySelector('#local-qr-tile');
     const qr = document.querySelector('#local-qr');
     const qrAvailable = !expired && !localOnly && canOpen;
-    qrTile.hidden = !qrAvailable;
+    localQrDisclosure.setAvailable(qrAvailable);
     if (qrAvailable && qr.dataset.generation !== String(data.generation)) {
       qr.dataset.generation = String(data.generation);
       qr.src = '/owner/qr.png?v=' + encodeURIComponent(data.generation);
@@ -91,7 +91,7 @@ async function refresh() {
     document.querySelector('#copy-invite').hidden = true;
     status.textContent = 'Der Empfangsserver ist momentan nicht erreichbar.';
     document.querySelector('#overview-status').textContent = 'Empfangsserver nicht erreichbar';
-    document.querySelector('#local-qr-tile').hidden = true;
+    localQrDisclosure.setAvailable(false);
   } finally {
     if (sequence === refreshSequence) refreshTimer = window.setTimeout(refresh, 2500);
   }
