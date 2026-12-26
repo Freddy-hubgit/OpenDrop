@@ -1,0 +1,74 @@
+name: Publish verified OpenDrop 1.8.4
+on:
+  push:
+    branches:
+      - 'release/1.8.4'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-opendrop-1-8-4
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: 67a1419a1952b3096897c5bf9315b2eff9a85fb8
+      SOURCE_RUN: '51948060513'
+      RELEASE_TAG: v1.8.4
+    steps:
+      - name: Verify the tested source
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > tested-run.json
+          python - <<'PY'
+          import json, os
+          with open("tested-run.json") as f:
+              d = json.load(f)
+          assert d["head_sha"] == os.environ["SOURCE_SHA"]
+          assert d["head_branch"] == "update/1.8.4-online-launcher"
+          assert d["conclusion"] == "success"
+          assert d["status"] == "completed"
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51948060513
+          pattern: '*-packages'
+          merge-multiple: true
+      - name: Generate the platform-specific update manifest
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          names = ["OpenDrop-Windows-win-x64.zip", "OpenDrop-Windows-win-arm64.zip", "OpenDrop-Linux-linux-x64.tar.gz"]
+          assets = []
+          for name in names:
+              p = Path(name)
+              assert p.is_file() and p.stat().st_size > 0
+              with p.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": os.environ["RELEASE_TAG"], "assets": assets}))
+          PY
+      - name: Publish the tested commit and packages
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > release-notes.md <<'NOTES'
+          ## Online-Transfer und Linux-Updater
+          - Automatische Verbindung zum OpenDrop-Relay und QR-Einladungen ohne manuelle Admin-Schlüssel-Eingabe.
+          - Online-Dateien bis knapp 50 MB (50 MB inklusive Verschlüsselungsdaten); kompatible eigene Relays bleiben unterstützt.
+          - Linux: reguläres Server-Ende schließt das alte Fenster beim Update; Desktop-Verknüpfungen werden auf den paketierten Launcher umgestellt.
+          - Separate Windows- und Linux-Pakete mit SHA-256-Prüfsummen.
+          NOTES
+          gh release create "$RELEASE_TAG" --target "$SOURCE_SHA" --title "OpenDrop 1.8.4 – Online-Transfer und Linux-Updater" --notes-file release-notes.md --latest OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json
