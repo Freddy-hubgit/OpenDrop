@@ -172,6 +172,7 @@ if (quickShareAvailable)
     builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
 }
 await using var app = builder.Build();
+var linuxUpdater = OperatingSystem.IsLinux() ? new LinuxAppUpdater() : null;
 
 app.Use(async (context, next) =>
 {
@@ -250,10 +251,47 @@ if (OperatingSystem.IsLinux())
             return Results.BadRequest("Der Ordner konnte nicht gespeichert werden. Prüfe den Pfad und die Zugriffsrechte.");
         }
     });
+    app.MapGet("/owner/settings/update", (HttpContext context) =>
+        IsOwner(context) ? Results.Ok(linuxUpdater!.Snapshot()) : Results.NotFound());
     app.MapPost("/owner/settings/update", async (HttpContext context) =>
-        IsOwnerAction(context)
-            ? Results.Ok(new { message = (await ReleaseUpdater.CheckAsync(context.RequestAborted)).Message })
-            : Results.NotFound());
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        await linuxUpdater!.CheckAsync(context.RequestAborted);
+        return Results.Ok(linuxUpdater.Snapshot());
+    });
+    app.MapPost("/owner/settings/update/install", async (HttpContext context) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        if (uploadSlot.CurrentCount == 0 || app.Services.GetService<QuickShareReceiver>()?.TransferInProgress == true)
+            return Results.Conflict(new { message = "Eine Datei wird gerade übertragen. Versuche es danach erneut." });
+        var job = await linuxUpdater!.PrepareAsync(context.RequestAborted);
+        if (job is null) return Results.Conflict(linuxUpdater.Snapshot());
+        if (!uploadSlot.Wait(0))
+        {
+            linuxUpdater.Abort(job);
+            return Results.Conflict(new { message = "Eine Datei wird gerade übertragen. Versuche es danach erneut." });
+        }
+        var quickShare = app.Services.GetService<QuickShareReceiver>();
+        if (quickShare?.TryPauseForUpdate() == false)
+        {
+            uploadSlot.Release();
+            linuxUpdater.Abort(job);
+            return Results.Conflict(new { message = "Eine Quick-Share-Datei wird gerade übertragen. Versuche es danach erneut." });
+        }
+        context.Response.OnCompleted(() =>
+        {
+            // Stop accepting new transfers and let the helper wait for all
+            // server/receiver processes. Send the response before stopping Kestrel.
+            if (linuxUpdater.Commit(job)) app.Lifetime.StopApplication();
+            else
+            {
+                quickShare?.ResumeAfterUpdateAbort();
+                uploadSlot.Release();
+            }
+            return Task.CompletedTask;
+        });
+        return Results.Ok(linuxUpdater.Snapshot());
+    });
 }
 app.MapGet("/owner/invitation", (HttpContext context) =>
 {

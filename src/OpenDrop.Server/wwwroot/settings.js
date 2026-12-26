@@ -99,20 +99,73 @@ if (desktop) {
       } finally { button.disabled = false; }
     });
     const check = el('settings-update-check');
+    const install = el('settings-update-install');
     const status = el('settings-update-status');
     el('settings-linux-release').hidden = false;
-    status.textContent = 'Linux-Pakete werden separat geprüft. Automatische Installation ist noch nicht verfügbar.';
-    check.disabled = !data.assetName;
+
+    function renderUpdate(state) {
+      status.textContent = state.message ?? 'Update-Status nicht verfügbar.';
+      check.disabled = !data.assetName || !!state.checking || !!state.installing;
+      install.hidden = !state.canInstall;
+      install.disabled = !!state.installing || !!state.checking;
+      install.textContent = 'Installieren und neu starten';
+    }
+    async function readUpdate() {
+      const response = await fetch('/owner/settings/update', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Update status failed');
+      return response.json();
+    }
+    try { renderUpdate(await readUpdate()); }
+    catch {
+      status.textContent = 'Linux-Updateprüfung verfügbar. Installation wird vom Server nicht unterstützt.';
+      check.disabled = !data.assetName;
+    }
     check.addEventListener('click', async () => {
       check.disabled = true;
-      status.textContent = 'Prüfe Linux-Updates …';
+      install.hidden = true;
+      status.textContent = 'Prüfe Linux-Updates und lade das passende Paket herunter …';
       try {
         const response = await fetch('/owner/settings/update', { method: 'POST', headers });
         if (!response.ok) throw new Error('Update check failed');
-        status.textContent = (await response.json()).message;
+        renderUpdate(await response.json());
       } catch {
         status.textContent = 'Updateprüfung fehlgeschlagen.';
-      } finally { check.disabled = false; }
+        check.disabled = false;
+      }
+    });
+    install.addEventListener('click', async () => {
+      if (!window.confirm('Beende zuerst alle laufenden Übertragungen. OpenDrop wird für die Installation kurz geschlossen und über die App-Verknüpfung neu gestartet. Fortfahren?')) return;
+      check.disabled = true;
+      install.disabled = true;
+      status.textContent = 'Entpacke und prüfe das Update …';
+      try {
+        const response = await fetch('/owner/settings/update/install', { method: 'POST', headers });
+        const state = await response.json();
+        if (!response.ok) {
+          try { renderUpdate(await readUpdate()); } catch { check.disabled = false; install.disabled = false; }
+          status.textContent = state.message ?? 'Installation konnte nicht vorbereitet werden.';
+          return;
+        }
+        renderUpdate(state);
+        status.textContent = 'Update geprüft. Warte auf den Neustart. Falls kein neues Fenster erscheint, öffne OpenDrop nach kurzer Wartezeit über das App-Symbol.';
+        // Browser shells that stay open recover automatically; native launchers
+        // may close when the server exits and will be opened by the helper.
+        const oldVersion = data.version;
+        for (let attempt = 0; attempt < 60; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          try {
+            const response = await fetch('/owner/settings/platform', { cache: 'no-store' });
+            if (!response.ok) continue;
+            const next = await response.json();
+            if (next.version !== oldVersion) { window.location.reload(); return; }
+          } catch { /* Server is temporarily offline. */ }
+        }
+        status.textContent = 'Öffne OpenDrop erneut über das App-Symbol, um den Installationsstatus zu sehen.';
+      } catch {
+        try { renderUpdate(await readUpdate()); } catch {
+          status.textContent = 'Der Server ist nicht erreichbar. Warte kurz und öffne OpenDrop über das App-Symbol.';
+        }
+      }
     });
   } catch {
     // Older servers continue to use their existing desktop settings.

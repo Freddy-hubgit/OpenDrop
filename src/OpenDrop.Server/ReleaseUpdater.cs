@@ -15,7 +15,7 @@ internal static class ReleaseUpdater
     public static async Task<string> DownloadAsync(CancellationToken cancellation) =>
         (await CheckAsync(cancellation)).Message;
 
-    public static async Task<UpdateResult> CheckAsync(CancellationToken cancellation)
+    public static async Task<UpdateResult> CheckAsync(CancellationToken cancellation, bool downloadLinux = false)
     {
         var target = UpdateTarget.Current;
         if (target is null) return new("Für dieses Betriebssystem oder diese Architektur gibt es kein Updatepaket.");
@@ -62,14 +62,16 @@ internal static class ReleaseUpdater
                     !digest.StartsWith("sha256:", StringComparison.Ordinal) || digest.Length != 71)
                     return new("Der Release enthält keine prüfbaren Paketdaten.");
 
-                // Linux can check the same manifest, but it never downloads or starts
-                // the Windows installer. Installation remains a separate manual step.
-                if (target.Platform == "Linux")
+                // An unmanaged Linux source/development server can still check for a release.
+                var linux = target.Platform == "Linux";
+                if (linux && !downloadLinux)
                     return new($"Version {normalized.ToString(3)} für {target.Label} verfügbar. Manuell von GitHub installieren.");
 
-                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows", "Updates");
+                var folder = linux
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "opendrop", "updates")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows", "Updates");
                 Directory.CreateDirectory(folder);
-                var destination = Path.Combine(folder, $"OpenDrop-{normalized}-{target.Rid}.zip");
+                var destination = Path.Combine(folder, $"OpenDrop-{normalized}-{target.Rid}" + (linux ? ".tar.gz" : ".zip"));
                 if (File.Exists(destination))
                 {
                     await using var existing = File.OpenRead(destination);

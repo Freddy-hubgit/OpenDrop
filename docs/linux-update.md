@@ -1,9 +1,8 @@
-# OpenDrop 1.7.9 – Linux and Windows
+# OpenDrop – Linux and Windows
 
 The same owner UI displays the server's version, OS and CPU architecture.
 The Windows desktop updater still downloads and checks Windows ZIP packages.
-Linux checks the exact Linux tar.gz asset in the shared release manifest, but
-does not run an automatic installer in the GUI. A separate console updater is provided.
+Starting with 1.8.1, the managed Linux desktop installation checks, downloads and installs the exact Linux tar.gz asset from Settings. The console updater remains available.
 
 ## Linux (x64)
 
@@ -38,6 +37,19 @@ AirDrop/Owly integration is not included in this Quick Share update.
 
 ## Install published Linux updates
 
+If running 1.8.1 or later from the per-user server directory, open Settings,
+select Updates prüfen and then Installieren und neu starten. The app verifies
+and extracts the package into a private staging directory before shutdown.
+The helper waits for the server and receiver to exit, backs up the old server
+directory and atomically renames the prepared directory into place. It then
+launches the existing `~/.local/share/applications/opendrop.desktop` via GIO,
+if available. Otherwise open the app icon manually. Python 3.12+ is required.
+The last result is shown in Settings; the helper does not require sudo.
+
+1.8.0 and older need the console updater one last time, because their GUI
+does not contain the install action. Source/development servers outside the
+managed directory remain check-only.
+
 The updater requires Python 3.12 or newer and the existing per-user installation
 under `~/.local/share/opendrop/dev-server`. It never uses sudo. Check for an
 update, then close OpenDrop and run the installer:
@@ -51,7 +63,7 @@ It selects only the exact Linux architecture asset, verifies the published
 SHA-256 and size, safely extracts into a temporary directory, validates the
 package version and target, and backs up the old server directory before replacing
 it. It does not change the launcher, receive folder or saved settings.
-If there is no Linux release, it makes no changes. The GUI remains check-only.
+If there is no Linux release, it makes no changes.
 
 ## Release packaging
 

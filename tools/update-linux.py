@@ -8,11 +8,13 @@ import json
 import os
 import platform
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -214,10 +216,142 @@ def replace_installation(directory, staging):
     return backup
 
 
+def write_status(path, message):
+    # Atomic replacement; the next application startup sees either complete record.
+    temporary = path.with_name(path.name + ".part")
+    temporary.write_text(json.dumps({"message": message}, ensure_ascii=False))
+    temporary.replace(path)
+
+
+def verified_copy(source, destination, expected):
+    if not DIGEST.fullmatch(expected):
+        raise ValueError("Ungültige SHA-256.")
+    total = 0
+    digest = hashlib.sha256()
+    with source.open("rb") as src, destination.open("xb") as dst:
+        while chunk := src.read(1024 * 1024):
+            total += len(chunk)
+            if total > MAX_DOWNLOAD:
+                raise RuntimeError("Updatepaket ist zu groß.")
+            digest.update(chunk)
+            dst.write(chunk)
+    if total == 0 or "sha256:" + digest.hexdigest() != expected:
+        raise RuntimeError("SHA-256 stimmt nicht. Update verworfen.")
+
+
+def wait_for_commit(job, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if (job / "abort").exists():
+            raise RuntimeError("Installation abgebrochen.")
+        if (job / "commit").exists():
+            return
+        time.sleep(0.1)
+    raise RuntimeError("Keine Neustartfreigabe erhalten.")
+
+
+def wait_until_stopped(directory, pid, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        # The specific process must also disappear even if it is hosted by dotnet.
+        try:
+            os.kill(pid, 0)
+            parent_alive = True
+        except ProcessLookupError:
+            parent_alive = False
+        if not parent_alive and not installed_processes(directory):
+            return
+        time.sleep(0.25)
+    raise RuntimeError("OpenDrop wurde nicht vollständig beendet. Alte Version bleibt erhalten.")
+
+
+def restart_desktop():
+    # Fixed, existing per-user desktop entry, confirmed by the owner.
+    # GIO honors its Exec/Path/environment without shell interpolation.
+    shortcut = Path.home() / ".local/share/applications/opendrop.desktop"
+    gio = shutil.which("gio")
+    if not shortcut.is_file() or not gio:
+        return False
+    try:
+        subprocess.run([gio, "launch", str(shortcut)], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=15, check=True, start_new_session=True)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def app_install(job):
+    """Prepare a verified package while the GUI is open, then swap after shutdown."""
+    if os.geteuid() == 0:
+        raise RuntimeError("Nicht als root bzw. mit sudo ausführen.")
+    root = Path.home() / ".local/share/opendrop"
+    base = root / "dev-server"
+    job = job.resolve()
+    if job.parent != (root / "update-jobs").resolve():
+        raise RuntimeError("Ungültiger Update-Auftrag.")
+    if job.stat().st_uid != os.getuid() or stat.S_IMODE(job.stat().st_mode) & 0o077:
+        raise RuntimeError("Update-Auftrag ist nicht privat.")
+    if base.is_symlink():
+        raise RuntimeError("Der Installationsordner ist ein symbolischer Link; Abbruch.")
+
+    # Separate from Qt's process group and output pipes so the helper survives
+    # a normal server shutdown. No shell, sudo or forced process termination.
+    os.setsid()
+    with (job / "log.txt").open("a") as log, open(os.devnull, "rb") as null:
+        os.dup2(null.fileno(), 0)
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+
+    status = root / "last-update.json"
+    try:
+        spec = json.loads((job / "job.json").read_text())
+        name = target()
+        version = spec["version"]
+        pid = spec["pid"]
+        if type(pid) is not int or pid <= 1:
+            raise ValueError("Ungültiger Serverprozess.")
+        if not Path(f"/proc/{pid}").exists() or str(pid) not in installed_processes(base):
+            raise RuntimeError("Kein passender laufender OpenDrop-Server gefunden.")
+        with installation_lock(root):
+            local = installed_version(base)
+            if version_tuple(version) <= version_tuple(local):
+                raise RuntimeError("Das Paket ist nicht neuer als die installierte Version.")
+            with tempfile.TemporaryDirectory(prefix=".opendrop-update-", dir=root) as temp:
+                temp = Path(temp)
+                archive, stage = temp / name, temp / "new"
+                verified_copy(Path(spec["archive"]), archive, spec["digest"])
+                extract(archive, stage)
+                validate_stage(stage, name, version)
+                if (job / "abort").exists():
+                    raise RuntimeError("Installation abgebrochen.")
+                (job / "ready").touch()
+                wait_for_commit(job)
+                wait_until_stopped(base, pid)
+                if installed_version(base) != local:
+                    raise RuntimeError("Installierte Version hat sich geändert.")
+                backup = replace_installation(base, stage)
+            write_status(status, f"Version {version} wurde installiert. Sicherung: {backup.name}")
+        if not restart_desktop():
+            write_status(status, f"Version {version} wurde installiert. Öffne OpenDrop über das App-Symbol. Die alte Version wurde gesichert.")
+        return 0
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, tarfile.TarError,
+            subprocess.SubprocessError) as error:
+        message = f"Update abgebrochen: {error}"
+        (job / "error").write_text(message)
+        write_status(status, message)
+        print(message, flush=True)
+        return 1
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true", help="Nach expliziter Bestätigung installieren")
+    parser.add_argument("--app-job", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.app_job is not None:
+        return app_install(args.app_job)
     if os.geteuid() == 0:
         raise RuntimeError("Nicht als root bzw. mit sudo ausführen.")
     name = target()

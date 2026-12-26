@@ -1,5 +1,10 @@
 import importlib.util
 import io
+import hashlib
+import os
+import subprocess
+import sys
+import time
 import json
 import tarfile
 import tempfile
@@ -79,6 +84,87 @@ class Tests(unittest.TestCase):
             with patch.object(updater, "require_stopped"), self.assertRaises(FileNotFoundError):
                 updater.replace_installation(installed, staging)
             self.assertTrue((installed / "old").is_file())
+
+    def test_verified_copy_rejects_bad_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "packet"
+            source.write_bytes(b"test")
+            with self.assertRaises(RuntimeError):
+                updater.verified_copy(source, root / "bad", "sha256:" + "0" * 64)
+            updater.verified_copy(source, root / "valid", "sha256:" + hashlib.sha256(b"test").hexdigest())
+            self.assertEqual((root / "valid").read_bytes(), b"test")
+
+    def test_app_install_waits_for_shutdown_and_restarts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            root = home / ".local/share/opendrop"
+            base = root / "dev-server"
+            base.mkdir(parents=True)
+            def deps(directory, version):
+                (directory / "OpenDrop.Server.deps.json").write_text(json.dumps({
+                    "libraries": {f"OpenDrop.Server/{version}": {"type": "project"}}
+                }))
+            deps(base, "1.8.1")
+            old = base / "OpenDrop.Server"
+            old.write_text("#!/bin/sh\nwhile :; do sleep 0.1; done\n")
+            old.chmod(0o755)
+            stage = home / "fixture"
+            (stage / "quickshare").mkdir(parents=True)
+            deps(stage, "1.8.2")
+            for name in ("owner.html", "OpenDrop.Server.dll", "update-linux.py"):
+                (stage / name).write_text("new")
+            new = stage / "OpenDrop.Server"
+            name = updater.target()
+            new.write_text("#!/bin/sh\nprintf '%s\\n' '" + json.dumps({"Platform": "Linux", "AssetName": name}) + "'\n")
+            new.chmod(0o755)
+            (stage / "quickshare/OpenDrop.QuickShare").touch(mode=0o755)
+            archive = home / name
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(stage, arcname=".")
+            job = root / "update-jobs/test"
+            job.mkdir(parents=True, mode=0o700)
+            desktop = home / ".local/share/applications/opendrop.desktop"
+            desktop.parent.mkdir(parents=True)
+            desktop.touch()
+            binary = home / "bin"
+            binary.mkdir()
+            gio = binary / "gio"
+            gio.write_text('#!/bin/sh\nprintf "%s" "$2" > "$HOME/restarted"\n')
+            gio.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PATH=str(binary) + ":" + os.environ["PATH"])
+            server = subprocess.Popen([str(old)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            helper = None
+            try:
+                (job / "job.json").write_text(json.dumps({
+                    "archive": str(archive), "version": "1.8.2",
+                    "digest": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest(),
+                    "pid": server.pid
+                }))
+                helper = subprocess.Popen([sys.executable, str(Path(updater.__file__).resolve()), "--app-job", str(job)],
+                                          env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 10
+                while not (job / "ready").exists() and helper.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertTrue((job / "ready").exists(), (job / "error").read_text() if (job / "error").exists() else "no ready")
+                self.assertEqual(updater.installed_version(base), "1.8.1")
+                (job / "commit").touch()
+                time.sleep(.4)
+                self.assertEqual(updater.installed_version(base), "1.8.1")
+                server.terminate()
+                server.wait(timeout=5)
+                self.assertEqual(helper.wait(timeout=10), 0)
+                self.assertEqual(updater.installed_version(base), "1.8.2")
+                backups = list(root.glob("dev-server.backup-*"))
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(updater.installed_version(backups[0]), "1.8.1")
+                self.assertEqual((home / "restarted").read_text(), str(desktop))
+                self.assertIn("1.8.2", (root / "last-update.json").read_text())
+            finally:
+                for process in (server, helper):
+                    if process is not None and process.poll() is None:
+                        process.terminate()
+                        process.wait(timeout=5)
 
     def test_urls_restricted(self):
         self.assertEqual(updater.checked_url("https://github.com/x"), "https://github.com/x")

@@ -37,3 +37,30 @@ curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data 
 [[ "$(cat "$tmp/config/receive-folder.txt")" == "$tmp/received" ]]
 [[ -d "$tmp/received" ]]
 echo 'Linux settings and Quick Share API smoke test: OK'
+
+
+# The installation UI is enabled only in the managed per-user directory.
+# Exercise the packaged server there, with an isolated home, without contacting GitHub.
+kill "$pid"
+wait "$pid" || true
+pid=""
+managed="$tmp/home/.local/share/opendrop/dev-server"
+mkdir -p "$managed"
+cp -a "$(dirname "$app")/." "$managed/"
+[[ -f "$managed/update-linux.py" ]]
+HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" "$managed/OpenDrop.Server" --OpenDrop:Port=5198 --OpenDrop:FriendDirectory="$tmp/config" >"$tmp/managed-server.log" 2>&1 &
+pid=$!
+for i in {1..60}; do
+  if curl -fsS "$url/owner/settings/update" >"$tmp/update.json" 2>/dev/null; then break; fi
+  if ! kill -0 "$pid" 2>/dev/null; then cat "$tmp/managed-server.log"; exit 1; fi
+  sleep 1
+done
+python - "$tmp/update.json" <<'PYUPDATE'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["managed"], d
+assert not d["canInstall"] and not d["installing"], d
+PYUPDATE
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/owner/settings/update/install")" == 404 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-OpenDrop-UI: nearby' "$url/owner/settings/update/install")" == 409 ]]
+echo 'Managed Linux update UI, authorization and package guard: OK'

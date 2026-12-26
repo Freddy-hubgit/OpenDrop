@@ -8,7 +8,8 @@ internal sealed class QuickShareReceiver(
 {
     private volatile string status = "Aus";
     private volatile bool enabled = !File.Exists(disabledPath);
-    private bool IsActive => enabled && nearby.IsVisible;
+    private volatile bool updatePaused;
+    private bool IsActive => enabled && nearby.IsVisible && !updatePaused;
     public string Status => enabled ? status : "Ausgeschaltet";
 
     public void SetEnabled(bool value)
@@ -38,6 +39,23 @@ internal sealed class QuickShareReceiver(
     private string fastInitiation = OperatingSystem.IsLinux() ? "idle" : "unsupported";
     private SendState sending = new("idle", null);
     private string? outgoingStaging;
+    private bool receiving;
+    public bool TransferInProgress
+    {
+        get { lock (requestLock) return receiving || pending is not null || sending.State is "connecting" or "pin"; }
+    }
+    public bool TryPauseForUpdate()
+    {
+        lock (requestLock)
+        {
+            if (TransferInProgress) return false;
+            updatePaused = true;
+            return true;
+        }
+    }
+
+    public void ResumeAfterUpdateAbort() => updatePaused = false;
+
     public object Snapshot()
     {
         lock (requestLock) return new
@@ -183,6 +201,8 @@ internal sealed class QuickShareReceiver(
         {
             if (currentProcess != process) return;
             if (line == "READY") status = "Im WLAN angekündigt";
+            else if (line == "RECEIVING 1") receiving = true;
+            else if (line == "RECEIVING 0") receiving = false;
             else if (OperatingSystem.IsLinux() && line.StartsWith("FAST_INIT ", StringComparison.Ordinal))
             {
                 var state = line[10..];
@@ -245,6 +265,7 @@ internal sealed class QuickShareReceiver(
             if (currentProcess != process) return;
             currentProcess = null;
             pending = null;
+            receiving = false;
             peers = [];
             fastInitiation = OperatingSystem.IsLinux() ? "idle" : "unsupported";
             sending = new("idle", null);

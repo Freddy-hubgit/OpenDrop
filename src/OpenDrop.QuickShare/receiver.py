@@ -212,6 +212,7 @@ class Receiver:
             await writer.wait_closed()
             return
         self.active = asyncio.current_task()
+        print("RECEIVING 1", flush=True)
         peername = writer.get_extra_info("peername")
         host = peername[0] if peername else None
 
@@ -230,6 +231,7 @@ class Receiver:
         finally:
             writer.close()
             self.active = None
+            print("RECEIVING 0", flush=True)
 
 
 async def run(address, inbox, name):
