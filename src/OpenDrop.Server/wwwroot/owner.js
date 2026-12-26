@@ -162,7 +162,7 @@ checkAirDrop.addEventListener('click', async () => {
       airDropDriverDetails.hidden = !result.capabilities.length;
       airDropNpcap.replaceChildren(
         airDropRow(result.awdlActive ? 'AWDL-Schnittstelle awdl0 aktiv.' : 'AWDL derzeit ausgeschaltet.', result.awdlActive ? 'ok' : 'warning'),
-        airDropRow(result.legacyAvailable ? 'Angepasster iOS-10-Client gefunden.' : 'Standard-Owly-Client.', result.installed ? 'ok' : 'warning'),
+        airDropRow(result.legacyAvailable ? 'Verbindungsmöglichkeit für ältere Geräte.' : 'Standard-Owly-Client.', result.installed ? 'ok' : 'warning'),
         ...result.notes.map(line => airDropRow(line, 'warning')));
       airDropStatus.textContent = result.message;
       airDropResults.hidden = false;
