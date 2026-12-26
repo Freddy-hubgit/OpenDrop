@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - src/OpenDrop.Server/wwwroot/online.*
+      - experiments/webrtc-test/**
       - .github/workflows/pages.yml
 permissions:
   contents: read
@@ -27,6 +28,8 @@ jobs:
           mkdir -p site
           cp src/OpenDrop.Server/wwwroot/online.html site/index.html
           cp src/OpenDrop.Server/wwwroot/online.css src/OpenDrop.Server/wwwroot/online.js site/
+          mkdir -p site/webrtc-test
+          cp experiments/webrtc-test/index.html experiments/webrtc-test/sw.js site/webrtc-test/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
