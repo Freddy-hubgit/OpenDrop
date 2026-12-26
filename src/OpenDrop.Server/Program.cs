@@ -399,6 +399,23 @@ if (OperatingSystem.IsLinux())
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { return Results.Problem("Die AirDrop-Einstellung konnte nicht gespeichert werden."); }
     });
+    app.MapPost("/owner/airdrop/certificate/local", (HttpContext context) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        if (Path.GetFileName(OwlyProcess.Find()) != "owly-ios10") return Results.Conflict();
+        try { return Results.Ok(AirDropCertificate.ReadLocal()); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or InvalidOperationException or ArgumentException)
+        { return Results.BadRequest("Kein gültiges, zuvor gespeichertes RSA-1024-Zertifikat gefunden."); }
+    });
+    app.MapPost("/owner/airdrop/certificate/inspect", async (HttpContext context, LinuxAirDrop airDrop, string peer) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        var task = airDrop.InspectCertificate(peer);
+        if (task is null) return Results.Conflict("AirDrop ist beschäftigt oder das Gerät ist nicht mehr verfügbar.");
+        try { return Results.Ok(await task); }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or InvalidOperationException or ArgumentException or TimeoutException or OperationCanceledException)
+        { return Results.BadRequest(error is System.ComponentModel.Win32Exception ? "OpenSSL ist nicht verfügbar." : "Kein älteres Zertifikat ermittelt. Entsperre das Gerät, öffne AirDrop und versuche es erneut."); }
+    });
     app.MapPost("/owner/airdrop/send", async (HttpContext context, LinuxAirDrop airDrop, string peer, string name) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();

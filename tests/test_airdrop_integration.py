@@ -1,5 +1,7 @@
 """Exercise the actual Linux server with a fake Owly CLI, never real radios."""
 import json
+import hashlib
+import ssl
 import os
 from pathlib import Path
 import subprocess
@@ -100,6 +102,19 @@ with tempfile.TemporaryDirectory() as tmp:
     mock.parent.mkdir(parents=True)
     mock.write_text(MOCK)
     mock.chmod(0o755)
+    cert = root / "probe.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:1024", "-nodes", "-days", "1",
+                    "-subj", "/CN=OpenDrop test", "-keyout", str(root/"key.pem"), "-out", str(cert)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    expected_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+    openssl = mock.parent / "openssl"
+    openssl.write_text("""#!/usr/bin/env python3
+import sys,os
+from pathlib import Path
+assert sys.argv[1:4] == ['s_client','-connect','[fe80::0000:00ff:fe00:0002%awdl0]:8770'],sys.argv
+print(Path(os.environ['HOME'],'probe.pem').read_text())
+""")
+    openssl.chmod(0o755)
     nmcli = mock.parent / "nmcli"
     nmcli.write_text(NMCLI)
     nmcli.chmod(0o755)
@@ -139,6 +154,21 @@ with tempfile.TemporaryDirectory() as tmp:
             peers=wait(live,lambda s:not s["scanning"] and s["peers"])["peers"]
             assert any(p["name"]=="Test-iPhone" and p["confirmed"] for p in peers)
             assert any(p["id"]=="02:00:00:00:00:02" for p in peers)
+            import urllib.error
+            try:
+                api("/owner/airdrop/certificate/inspect?peer=02%3A00%3A00%3A00%3A00%3A03", {})
+                raise AssertionError("Unexpected certificate probe of unknown peer")
+            except urllib.error.HTTPError as error:
+                assert error.code == 409
+            probe = api("/owner/airdrop/certificate/inspect?peer=02%3A00%3A00%3A00%3A00%3A02", {})
+            assert probe == {"pin":expected_pin,"matchesLocalCertificate":False},probe
+            assert api("/owner/airdrop/legacy")=={"enabled":False,"pin":""}
+            (root/"iphone5-cert.pem").write_text(cert.read_text())
+            assert api("/owner/airdrop/certificate/local",{}) == {"pin":expected_pin,"matchesLocalCertificate":True}
+            probe = api("/owner/airdrop/certificate/inspect?peer=02%3A00%3A00%3A00%3A00%3A02", {})
+            assert probe["matchesLocalCertificate"]
+            assert api("/owner/airdrop/legacy")=={"enabled":False,"pin":""}
+            print("AirDrop legacy certificate inspection: exact AWDL peer, local match, no automatic trust passed")
             (root/"offer").touch()
             request=wait(live,lambda s:s["request"] is not None)["request"]
             api("/owner/airdrop/request",{"id":request["id"],"accept":True})

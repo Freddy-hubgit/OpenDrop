@@ -220,7 +220,8 @@
               <label for="airdrop-legacy-pin">SHA-256-Zertifikatfingerabdruck (optional, für alte Geräte beim Senden)</label>
               <input id="airdrop-legacy-pin" type="text" autocomplete="off" spellcheck="false" maxlength="95" placeholder="64 Hexadezimalzeichen">
               <p>Nur mit deinem angepassten Owly-Build. Hinterlege ausschließlich das Zertifikat eines eigenen, geprüften Geräts.</p>
-              <div class="actions"><button type="submit">Speichern</button></div>
+              <div class="actions"><button type="button" id="airdrop-import-cert">Gespeichertes Zertifikat erkennen</button><button type="submit">Speichern</button></div>
+              <p id="airdrop-cert-candidate" role="status"></p>
               <p id="airdrop-legacy-status" role="status"></p>
             </form>
           </div>

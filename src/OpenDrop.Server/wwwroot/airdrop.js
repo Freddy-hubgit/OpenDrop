@@ -7,7 +7,7 @@
   const live = el('airdrop-live-status');
   const list = el('airdrop-peers');
   let state, changing = false, uploading = false, snapshot, legacyLoaded = false;
-  let localError = '';
+  let localError = '', inspecting = false;
 
   const post = (path, body) => fetch('/owner/airdrop/' + path, {
     method: 'POST', headers: body == null ? headers : { ...headers, 'Content-Type': 'application/json' },
@@ -30,9 +30,9 @@
     toggle.title = data.enabled ? 'AirDrop ausschalten' : 'AirDrop einschalten';
     el('airdrop-scan-status').textContent = localError || data.scanStatus ||
       (data.ready ? 'Öffne AirDrop auf dem entsperrten Apple-Gerät und aktualisiere die Liste.' : '');
-    const busy = data.scanning || data.sending || uploading || !data.ready;
+    const busy = data.scanning || data.sending || uploading || inspecting || !data.ready;
     const peers = data.ready ? data.peers : [];
-    const key = JSON.stringify([peers, busy]);
+    const key = JSON.stringify([peers, busy, data.legacyAvailable]);
     if (key !== snapshot) {
       snapshot = key;
       list.replaceChildren(...peers.map(peer => {
@@ -49,7 +49,18 @@
         button.disabled = busy;
         button.setAttribute('aria-label', 'Datei an ' + peer.name + ' senden');
         button.onclick = () => selectFile(peer);
-        row.append(info, button);
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        actions.append(button);
+        if (data.legacyAvailable && /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(peer.id)) {
+          const inspect = document.createElement('button');
+          inspect.type = 'button';
+          inspect.textContent = 'Zertifikat erkennen';
+          inspect.disabled = busy;
+          inspect.onclick = () => inspectCertificate(peer);
+          actions.append(inspect);
+        }
+        row.append(info, actions);
         return row;
       }));
     }
@@ -107,7 +118,7 @@
   };
 
   function selectFile(peer) {
-    if (uploading || state?.sending || !state?.ready) return;
+    if (uploading || inspecting || state?.sending || !state?.ready) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.onchange = async () => {
@@ -129,6 +140,38 @@
     input.click();
   }
 
+  function applyCandidate(candidate) {
+    if (!/^[0-9a-f]{64}$/i.test(candidate.pin)) throw new Error();
+    legacyLoaded = true;
+    el('airdrop-legacy-pin').value = candidate.pin;
+    el('airdrop-legacy-enabled').checked = true;
+    el('airdrop-cert-candidate').textContent = candidate.matchesLocalCertificate
+      ? 'Stimmt mit deinem lokal gespeicherten iPhone-Zertifikat überein. Prüfe, ob es dein Gerät ist, und speichere.'
+      : 'Das Gerät meldet dieses Zertifikat. Vergleiche den Fingerabdruck unabhängig mit deinem eigenen Gerät, bevor du es speicherst.';
+    el('airdrop-legacy-status').textContent = state?.enabled
+      ? 'Schalte AirDrop aus, bevor du die Einstellung speicherst.' : '';
+    document.querySelector('[aria-controls="settings-view"]').click();
+  }
+  async function inspectCertificate(peer) {
+    if (inspecting || !state?.ready || state.scanning || state.sending) return;
+    inspecting = true; localError = 'Zertifikat wird vom Gerät abgefragt …'; render(state);
+    try {
+      const response = await post('certificate/inspect?' + new URLSearchParams({peer: peer.id}));
+      if (!response.ok) throw new Error();
+      applyCandidate(await response.json());
+      localError = '';
+    } catch { localError = 'Kein älteres Zertifikat erkannt. Entsperre dein Gerät, öffne AirDrop und versuche es erneut.'; }
+    finally { inspecting = false; await load(); }
+  }
+  el('airdrop-import-cert').onclick = async () => {
+    const status = el('airdrop-cert-candidate');
+    try {
+      const response = await post('certificate/local');
+      if (!response.ok) throw new Error();
+      applyCandidate(await response.json());
+    } catch { status.textContent = 'Keine gültige lokale Datei ~/iphone5-cert.pem gefunden. Nutze die Zertifikaterkennung beim Gerät.'; }
+  };
+
   el('airdrop-legacy-form').onsubmit = async event => {
     event.preventDefault();
     const pin = el('airdrop-legacy-pin').value.replace(/:/g, '').trim();
@@ -141,6 +184,7 @@
       if (!response.ok) throw new Error();
       el('airdrop-legacy-pin').value = pin;
       status.textContent = 'Gespeichert. Gilt beim nächsten Start von AirDrop.';
+      el('airdrop-cert-candidate').textContent = '';
     } catch { status.textContent = 'Speichern fehlgeschlagen. Schalte AirDrop zuerst aus.'; }
   };
 

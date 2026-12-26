@@ -278,6 +278,21 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
         { logger.LogDebug(error, "Owly received path not recorded"); }
     }
 
+    internal Task<AirDropCertificate.Candidate>? InspectCertificate(string id)
+    {
+        lock (gate)
+        {
+            if (!ready || session is null || scanTask is { IsCompleted: false } ||
+                sendTask is { IsCompleted: false } || !Mac.IsMatch(id) ||
+                !peers.Any(p => p.Id == id) || Path.GetFileName(OwlyProcess.Find()) != "owly-ios10")
+                return null;
+            var token = session.Token;
+            var task = Task.Run(() => AirDropCertificate.ProbeAsync(id, token));
+            scanTask = task;
+            return task;
+        }
+    }
+
     internal bool Refresh()
     {
         lock (gate)
