@@ -98,7 +98,7 @@ jobs:
           path: OpenDrop-Linux-linux-x64.tar.gz
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.7-diagnose'
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -120,11 +120,19 @@ jobs:
               with p.open("rb") as f:
                   digest = hashlib.file_digest(f, "sha256").hexdigest()
               assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
-          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": os.environ["GITHUB_REF_NAME"], "assets": assets}))
+          tag = os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.7"
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": tag, "assets": assets}))
           PYTHON
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json
+        run: |
+          args=(--verify-tag)
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            tag=v1.8.7
+            args=(--target 7f36bb1e6910cc999a909f8867eaea8ad74a1503)
+          fi
+          gh release create "$tag" "${args[@]}" --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json
 
