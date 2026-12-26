@@ -34,6 +34,18 @@ curl -fsS "$url/owner/quick-share" | python -c 'import json,sys; d=json.load(sys
 curl -fsS "$url/owner/nearby" | python -c 'import json,sys; assert not json.load(sys.stdin)["visible"]'
 curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data '{"enabled":true}' "$url/owner/quick-share/enabled" | python -c 'import json,sys; assert json.load(sys.stdin)["enabled"]'
 [[ -f "$tmp/config/quick-share.enabled" ]]
+# Regressions for the async owner endpoints: a bare RequestDelegate silently
+# discards Task<IResult>, leaving an empty response and incorrect HTTP status.
+for endpoint in start stop; do
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/owner/offline/$endpoint")" == 404 ]]
+done
+curl -fsS "$url/owner/offline/status" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["supported"] and not d["active"]'
+# Quick Share is already enabled: start must reject before touching NetworkManager.
+[[ "$(curl -s -o "$tmp/offline-conflict.json" -w '%{http_code}' -X POST -H 'X-OpenDrop-UI: nearby' "$url/owner/offline/start")" == 409 ]]
+python -c 'import json,sys; assert "Deaktiviere zuerst" in json.load(open(sys.argv[1]))' "$tmp/offline-conflict.json"
+curl -fsS -X POST -H 'X-OpenDrop-UI: nearby' "$url/owner/offline/stop" | python -c 'import json,sys; d=json.load(sys.stdin); assert not d["active"] and not d["ready"]'
+echo 'Offline hotspot action response and authorization: OK'
+
 # Even without a physical Wi-Fi card, the separate backend must attempt to start.
 for i in {1..20}; do
   curl -fsS "$url/owner/quick-share" >"$tmp/quick-share.json"
@@ -130,4 +142,5 @@ assert a["method"]=="Online"
 assert (pathlib.Path(sys.argv[3])/a["storedName"]).read_bytes()==b"test"
 PYSAVE
 echo 'Online configuration, owner authorization and receive save: OK'
+
 

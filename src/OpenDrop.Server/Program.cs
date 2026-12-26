@@ -249,12 +249,12 @@ app.MapGet("/owner", (HttpContext context) =>
     IsOwner(context) ? Results.File(Path.Combine(app.Environment.ContentRootPath, "owner.html"),
         "text/html; charset=utf-8") : Results.NotFound());
 app.MapGet("/owner/offline/status", (HttpContext context) => IsOwner(context) ? Results.Ok(offline.Snapshot()) : Results.NotFound());
-app.MapPost("/owner/offline/start", (HttpContext context) => IsOwnerAction(context)
+app.MapPost("/owner/offline/start", (Func<HttpContext, Task<IResult>>)(context => IsOwnerAction(context)
     ? offline.Begin(() => nearby.IsDiscoverable || uploadSlot.CurrentCount == 0 ||
         app.Services.GetService<LinuxAirDrop>()?.IsActive == true || Directory.Exists("/sys/class/net/awdl0") ||
         app.Services.GetService<QuickShareReceiver>() is { } qs && (qs.Status != "Ausgeschaltet" || qs.TransferInProgress))
-    : Task.FromResult(Results.NotFound()));
-app.MapPost("/owner/offline/stop", (HttpContext context) => IsOwnerAction(context) ? offline.End() : Task.FromResult(Results.NotFound()));
+    : Task.FromResult(Results.NotFound())));
+app.MapPost("/owner/offline/stop", (Func<HttpContext, Task<IResult>>)(context => IsOwnerAction(context) ? offline.End() : Task.FromResult(Results.NotFound())));
 app.MapGet("/owner/offline/config", (HttpContext context) => IsOwner(context) ? offline.Config() : Results.NotFound());
 app.MapGet("/owner/offline/qr", (HttpContext context, bool wifi) => IsOwner(context) ? offline.Qr(wifi) : Results.NotFound());
 app.MapPost("/owner/offline/offer", (HttpContext context, OfflineHotspot.Signal signal) =>
