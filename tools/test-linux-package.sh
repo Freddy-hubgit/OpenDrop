@@ -30,7 +30,21 @@ assert d["canChooseFolder"]
 PY
 curl -fsS "$url/owner" >"$tmp/owner.html"
 grep -q 'settings-linux-folder' "$tmp/owner.html"
-curl -fsS "$url/owner/quick-share" | python -c 'import json,sys; assert json.load(sys.stdin)["browserSend"]'
+curl -fsS "$url/owner/quick-share" | python -c 'import json,sys; d=json.load(sys.stdin); assert d["browserSend"] and not d["enabled"]'
+curl -fsS "$url/owner/nearby" | python -c 'import json,sys; assert not json.load(sys.stdin)["visible"]'
+curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data '{"enabled":true}' "$url/owner/quick-share/enabled" | python -c 'import json,sys; assert json.load(sys.stdin)["enabled"]'
+[[ -f "$tmp/config/quick-share.enabled" ]]
+# Even without a physical Wi-Fi card, the separate backend must attempt to start.
+for i in {1..20}; do
+  curl -fsS "$url/owner/quick-share" >"$tmp/quick-share.json"
+  if python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["enabled"] and d["status"] != "Aus"' "$tmp/quick-share.json" 2>/dev/null; then break; fi
+  sleep .5
+done
+python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["enabled"] and d["status"] != "Aus", d' "$tmp/quick-share.json"
+curl -fsS "$url/owner/nearby" | python -c 'import json,sys; assert not json.load(sys.stdin)["visible"]'
+curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data '{"enabled":false}' "$url/owner/quick-share/enabled" | python -c 'import json,sys; assert not json.load(sys.stdin)["enabled"]'
+[[ ! -e "$tmp/config/quick-share.enabled" ]]
+echo 'Independent Quick Share activation and OpenDrop visibility: OK'
 payload=$(python -c 'import json,sys; print(json.dumps({"folder":sys.argv[1]}))' "$tmp/received")
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data "$payload" "$url/owner/settings/folder")" == 404 ]]
 curl -fsS -H 'X-OpenDrop-UI: nearby' -H 'Content-Type: application/json' --data "$payload" "$url/owner/settings/folder"

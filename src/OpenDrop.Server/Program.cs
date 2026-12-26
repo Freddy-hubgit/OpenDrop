@@ -170,7 +170,7 @@ var quickShareAvailable = OperatingSystem.IsLinux();
 if (quickShareAvailable)
 {
     builder.Services.AddSingleton(sp => new QuickShareReceiver(
-        nearby, inbox, store, Path.Combine(friendDirectory, "quick-share.disabled"), sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
+        inbox, store, Path.Combine(friendDirectory, "quick-share.enabled"), sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
     builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
 }
 if (OperatingSystem.IsLinux())

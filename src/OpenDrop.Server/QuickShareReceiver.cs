@@ -3,13 +3,14 @@ using System.Net;
 using System.Text.Json;
 
 internal sealed class QuickShareReceiver(
-    NearbyDevices nearby, string inbox, Inbox store, string disabledPath, ILogger<QuickShareReceiver> logger)
+    string inbox, Inbox store, string enabledPath, ILogger<QuickShareReceiver> logger)
     : BackgroundService
 {
     private volatile string status = "Aus";
-    private volatile bool enabled = !File.Exists(disabledPath);
+    // Independent, explicitly opted-in Quick Share visibility. Old installs must not start broadcasting merely because OpenDrop is upgraded.
+    private volatile bool enabled = File.Exists(enabledPath);
     private volatile bool updatePaused;
-    private bool IsActive => enabled && nearby.IsVisible && !updatePaused;
+    private bool IsActive => enabled && !updatePaused;
     public string Status => enabled ? status : "Ausgeschaltet";
 
     public void SetEnabled(bool value)
@@ -18,12 +19,12 @@ internal sealed class QuickShareReceiver(
         {
             if (value)
             {
-                if (File.Exists(disabledPath)) File.Delete(disabledPath);
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(enabledPath))!);
+                using var marker = File.Open(enabledPath, FileMode.OpenOrCreate);
             }
             else
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(disabledPath))!);
-                using var marker = File.Open(disabledPath, FileMode.OpenOrCreate);
+                File.Delete(enabledPath);
             }
             enabled = value;
         }

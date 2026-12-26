@@ -250,7 +250,7 @@ quickRefresh.addEventListener('click', async () => {
     refreshingQuickShare = false;
     updateQuickListStatus();
   } catch {
-    quickRefreshState.textContent = 'Suche fehlgeschlagen. Prüfe, ob OpenDrop im WLAN sichtbar ist.';
+    quickRefreshState.textContent = 'Suche fehlgeschlagen. Prüfe, ob Quick Share aktiviert und eine WLAN-Verbindung verfügbar ist.';
   } finally {
     refreshingQuickShare = false;
     quickRefresh.disabled = !quickShareReady;
@@ -320,8 +320,8 @@ function selectQuickShareFile(peer) {
 
 function renderQuickShare({ enabled, status, peers, sending, browserSend, fastInitiation: fastState }) {
   const quickShare = document.querySelector('#quick-share-status');
-  quickShare.textContent = 'Quick Share · ' +
-    (enabled && status === 'Aus' ? 'Wartet auf aktiviertes OpenDrop im WLAN' : status);
+  quickShare.textContent = !enabled ? 'Ausgeschaltet · aktiviere Quick Share für die Suche und den Empfang.'
+    : status === 'Aus' ? 'Quick Share startet …' : 'Quick Share · ' + status;
   const available = Boolean(window.chrome?.webview || browserSend);
   quickShareToggle.disabled = !available || quickShareChanging;
   quickShareToggle.textContent = enabled ? 'Deaktivieren' : 'Aktivieren';
