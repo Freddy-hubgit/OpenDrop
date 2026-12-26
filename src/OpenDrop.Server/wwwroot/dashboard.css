@@ -127,3 +127,39 @@ body.dashboard {
 .online-session > div:last-child { flex: 1 1 14rem; }
 .online-transfer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; border-top: 1px solid var(--border); margin-top: 1.25rem; padding-top: 1.25rem; }
 #online-config-form button, #online-send button { justify-self: start; }
+
+/* Same layout, button roles and spacing for all three protocols. */
+#devices-view .nearby-card { margin: 0 0 1rem; }
+.protocol-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; }
+.protocol-title { flex:1 1 12rem; min-width:0; }
+.protocol-title p { font-size:.86rem; margin-top:.25rem; }
+.protocol-actions { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+.workspace #devices-view button, .workspace #devices-view .button-link {
+  min-height:2.65rem; box-sizing:border-box; padding:.65rem 1rem; border-radius:.55rem;
+  font:inherit; font-size:.9rem; font-weight:650; background:var(--accent); color:#22162e;
+  text-decoration:none; border:1px solid transparent;
+}
+.workspace #devices-view .protocol-actions button { min-width:8rem; }
+.workspace #devices-view .protocol-toggle[aria-pressed=true] {
+  background:var(--accent); color:#22162e;
+}
+.workspace #devices-view .protocol-toggle[aria-pressed=false] {
+  background:var(--accent); color:#22162e;
+}
+.workspace #devices-view button:disabled { opacity:.45; cursor:default; }
+.workspace #devices-view button:not(:disabled):hover { filter:brightness(1.09); }
+.workspace #devices-view .button-link { display:inline-flex; align-items:center; }
+.nearby-card > p[role=status] { margin-top:.9rem; font-size:.92rem; }
+.workspace .device-list { display:grid; gap:.5rem; padding:0; margin:.9rem 0 0; list-style:none; }
+.workspace .device-list li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:.65rem; padding:.75rem .85rem; background:var(--background); border:1px solid var(--border); border-radius:.65rem; }
+.workspace .device-list li strong { overflow-wrap:anywhere; }
+.workspace .device-list li small { display:block; font-size:.82rem; color:var(--muted); }
+.workspace .device-list li button { margin:0; }
+.workspace .transfer-panel { margin:.85rem 0 0; padding:.85rem; border:1px solid var(--border);
+  background:var(--background); border-radius:.65rem; }
+.transfer-panel progress { display:block; width:100%; accent-color:var(--accent); }
+#airdrop-legacy-form label { display:block; margin:.75rem 0 .4rem; }
+#airdrop-legacy-form .visibility { display:flex; }
+#airdrop-legacy-pin { width:100%; padding:.65rem; background:var(--background); color:var(--text); border:1px solid var(--border); border-radius:.55rem; }
+@media(max-width:520px) { .protocol-actions { width:100%; } .protocol-actions button { flex:1; } }

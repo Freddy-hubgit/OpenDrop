@@ -44,6 +44,13 @@ internal sealed class Inbox
             Method: TransferMethod.QuickShare));
     }
 
+    public void RecordAirDrop(string name, long bytes, string? sender)
+    {
+        if (!IsValidNameForStorage(name) || name.Any(char.IsControl) || !File.Exists(Path.Combine(folder, name))) return;
+        AddReceipt(new(Guid.NewGuid().ToString("N"), name, name, bytes, DateTimeOffset.UtcNow, sender,
+            Method: TransferMethod.AirDrop));
+    }
+
     public void RecordOutgoing(string name, long bytes, TransferMethod method, string? recipient = null)
     {
         if (!IsValidNameForStorage(name) || name.Length > 255 || name.Any(char.IsControl) || bytes < 0) return;
@@ -206,5 +213,5 @@ internal sealed record Receipt(string Id, string Name, string? StoredName, long 
     string? Sender = null, bool IsOutgoing = false, string? Recipient = null, TransferMethod Method = TransferMethod.Unknown);
 
 [JsonConverter(typeof(JsonStringEnumConverter<TransferMethod>))]
-internal enum TransferMethod { Unknown, Browser, Lan, QuickShare, Online }
+internal enum TransferMethod { Unknown, Browser, Lan, QuickShare, Online, AirDrop }
 internal sealed class UploadTooLargeException : Exception { }

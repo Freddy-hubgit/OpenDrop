@@ -19,7 +19,9 @@ if (args is ["--quick-visibility", var command])
 
 if (args is ["--diagnose-awdl"])
 {
-    var status = await AirDropStatus.ReadAsync(CancellationToken.None);
+    object status = OperatingSystem.IsLinux()
+        ? await LinuxAirDropDiagnosis.ReadAsync(CancellationToken.None)
+        : await AirDropStatus.ReadAsync(CancellationToken.None);
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(status, new System.Text.Json.JsonSerializerOptions
     {
         WriteIndented = true
@@ -171,6 +173,12 @@ if (quickShareAvailable)
         nearby, inbox, store, Path.Combine(friendDirectory, "quick-share.disabled"), sp.GetRequiredService<ILogger<QuickShareReceiver>>()));
     builder.Services.AddHostedService<QuickShareReceiver>(sp => sp.GetRequiredService<QuickShareReceiver>());
 }
+if (OperatingSystem.IsLinux())
+{
+    builder.Services.AddSingleton(sp => new LinuxAirDrop(inbox, store,
+        Path.Combine(friendDirectory, "airdrop-legacy.json"), sp.GetRequiredService<ILogger<LinuxAirDrop>>()));
+    builder.Services.AddHostedService<LinuxAirDrop>(sp => sp.GetRequiredService<LinuxAirDrop>());
+}
 await using var app = builder.Build();
 var linuxUpdater = OperatingSystem.IsLinux() ? new LinuxAppUpdater() : null;
 
@@ -262,6 +270,8 @@ if (OperatingSystem.IsLinux())
     app.MapPost("/owner/settings/update/install", async (HttpContext context) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();
+        if (app.Services.GetService<LinuxAirDrop>()?.IsActive == true)
+            return Results.Conflict(new { message = "Deaktiviere AirDrop vor der Update-Installation." });
         if (uploadSlot.CurrentCount == 0 || app.Services.GetService<QuickShareReceiver>()?.TransferInProgress == true)
             return Results.Conflict(new { message = "Eine Datei wird gerade übertragen. Versuche es danach erneut." });
         var job = await linuxUpdater!.PrepareAsync(context.RequestAborted);
@@ -271,9 +281,17 @@ if (OperatingSystem.IsLinux())
             linuxUpdater.Abort(job);
             return Results.Conflict(new { message = "Eine Datei wird gerade übertragen. Versuche es danach erneut." });
         }
+        var airDrop = app.Services.GetService<LinuxAirDrop>();
+        if (airDrop?.TryPauseForUpdate() == false)
+        {
+            uploadSlot.Release();
+            linuxUpdater.Abort(job);
+            return Results.Conflict(new { message = "Deaktiviere AirDrop vor der Update-Installation." });
+        }
         var quickShare = app.Services.GetService<QuickShareReceiver>();
         if (quickShare?.TryPauseForUpdate() == false)
         {
+            airDrop?.ResumeAfterUpdateAbort();
             uploadSlot.Release();
             linuxUpdater.Abort(job);
             return Results.Conflict(new { message = "Eine Quick-Share-Datei wird gerade übertragen. Versuche es danach erneut." });
@@ -286,6 +304,7 @@ if (OperatingSystem.IsLinux())
             else
             {
                 quickShare?.ResumeAfterUpdateAbort();
+                airDrop?.ResumeAfterUpdateAbort();
                 uploadSlot.Release();
             }
             return Task.CompletedTask;
@@ -349,9 +368,72 @@ app.MapPost("/owner/online/receipt", (HttpContext context, OnlineReceipt receipt
         store.RecordOnline(receipt.SessionId, receipt.Name, receipt.Bytes, receipt.IsOutgoing)
             ? Results.NoContent() : Results.BadRequest());
 
-app.MapGet("/owner/airdrop", async (HttpContext context) => IsOwner(context)
-    ? Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted))
-    : Results.NotFound());
+app.MapGet("/owner/airdrop", async (HttpContext context) =>
+{
+    if (!IsOwner(context)) return Results.NotFound();
+    if (OperatingSystem.IsLinux()) return Results.Ok(await LinuxAirDropDiagnosis.ReadAsync(context.RequestAborted));
+    return Results.Ok(await AirDropStatus.ReadAsync(context.RequestAborted));
+});
+using var airDropUpload = new SemaphoreSlim(1);
+if (OperatingSystem.IsLinux())
+{
+    app.MapGet("/owner/airdrop/live", (HttpContext context, LinuxAirDrop airDrop) =>
+        IsOwner(context) ? Results.Ok(airDrop.Snapshot()) : Results.NotFound());
+    app.MapPost("/owner/airdrop/enabled", (HttpContext context, LinuxAirDrop airDrop, LinuxAirDrop.EnabledInput value) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        return airDrop.SetEnabled(value.Enabled) ? Results.Ok(airDrop.Snapshot()) :
+            Results.Conflict(airDrop.Snapshot());
+    });
+    app.MapPost("/owner/airdrop/refresh", (HttpContext context, LinuxAirDrop airDrop) =>
+        !IsOwnerAction(context) ? Results.NotFound() : airDrop.Refresh() ? Results.Accepted() : Results.Conflict());
+    app.MapPost("/owner/airdrop/request", (HttpContext context, LinuxAirDrop airDrop, LinuxAirDrop.Decision decision) =>
+        !IsOwnerAction(context) ? Results.NotFound() : airDrop.Respond(decision) ? Results.NoContent() : Results.Conflict());
+    app.MapGet("/owner/airdrop/legacy", (HttpContext context, LinuxAirDrop airDrop) =>
+        IsOwner(context) ? Results.Ok(airDrop.Legacy()) : Results.NotFound());
+    app.MapPost("/owner/airdrop/legacy", (HttpContext context, LinuxAirDrop airDrop, LinuxAirDrop.LegacyOptions options) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        try { return airDrop.SaveLegacy(options) ? Results.NoContent() : Results.BadRequest("Beende AirDrop oder prüfe den SHA-256-Fingerabdruck."); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { return Results.Problem("Die AirDrop-Einstellung konnte nicht gespeichert werden."); }
+    });
+    app.MapPost("/owner/airdrop/send", async (HttpContext context, LinuxAirDrop airDrop, string peer, string name) =>
+    {
+        if (!IsOwnerAction(context)) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || name.Contains('/') || name.Contains('\\') ||
+            name.Any(char.IsControl) || Encoding.UTF8.GetByteCount(name) > 240 ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return Results.BadRequest("Ungültiger Dateiname.");
+        if (!string.Equals(context.Request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase) ||
+            context.Request.ContentLength is not long length || length < 0 || length > maxUploadBytes)
+            return Results.BadRequest("Datei muss eine bekannte Größe bis 100 MiB haben.");
+        if (!airDrop.CanSend(peer) || !await airDropUpload.WaitAsync(0, context.RequestAborted))
+            return Results.Conflict();
+
+        string? staging = null;
+        try
+        {
+            staging = Directory.CreateTempSubdirectory("opendrop-airdrop-").FullName;
+            var path = Path.Combine(staging, name);
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                await context.Request.Body.CopyToAsync(output, context.RequestAborted);
+                if (output.Length != length) return Results.BadRequest("Unvollständige Datei.");
+            }
+            if (!airDrop.SendStaged(peer, path, staging)) return Results.Conflict();
+            staging = null;
+            return Results.Accepted();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { return Results.Problem("Datei konnte nicht zum Senden vorbereitet werden."); }
+        finally
+        {
+            if (staging is not null) QuickShareReceiver.DeleteStaging(staging);
+            airDropUpload.Release();
+        }
+    });
+}
 if (quickShareAvailable)
 {
     app.MapGet("/owner/quick-share", (HttpContext context) => IsOwner(context)

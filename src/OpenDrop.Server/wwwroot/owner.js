@@ -57,7 +57,7 @@ async function refresh() {
           ? (receipt.isOutgoing ? 'An ' : 'Von ') + peer
           : (receipt.isOutgoing ? 'Empfänger unbekannt' : 'Absender unbekannt');
         const method = ({
-          Browser: 'Browser-Upload', Lan: 'OpenDrop im WLAN', QuickShare: 'Quick Share', Online: 'Online-Transfer'
+          Browser: 'Browser-Upload', Lan: 'OpenDrop im WLAN', QuickShare: 'Quick Share', AirDrop: 'AirDrop', Online: 'Online-Transfer'
         })[receipt.method] ?? 'Übertragungsart nicht erfasst';
         details.textContent = [direction, method, new Date(receipt.receivedAt).toLocaleString('de-DE'),
           party, receipt.bytes.toLocaleString('de-DE') + ' Byte'].join(' · ');
@@ -146,9 +146,29 @@ checkAirDrop.addEventListener('click', async () => {
   airDropStatus.textContent = 'WLAN-Adapter werden gesucht …';
   airDropResults.hidden = true;
   try {
-    const response = await fetch('/owner/airdrop', { signal: AbortSignal.timeout(5000) });
+    const response = await fetch('/owner/airdrop', { signal: AbortSignal.timeout(12000) });
     if (!response.ok) throw new Error();
     const result = await response.json();
+    if (result.platform === 'Linux') {
+      document.querySelector('#airdrop-npcap-heading').textContent = 'AWDL und Owly';
+      airDropReadiness.replaceChildren(
+        airDropRow(result.installed ? 'Owly ist installiert.' : 'Owly fehlt.', result.installed ? 'ok' : 'blocked'),
+        airDropRow(result.state === 'ready' ? 'WLAN-Karte laut Owly einsatzbereit.' : 'Funkzugang nicht bestätigt.', result.state === 'ready' ? 'ok' : 'warning'),
+        airDropRow('Empfangen und Senden stehen unter „Geräte in der Nähe“ zur Verfügung.', result.installed ? 'ok' : 'warning'));
+      airDropAdapters.replaceChildren(...(result.adapters.length
+        ? result.adapters.map(adapter => airDropRow(adapter, 'ok'))
+        : [airDropRow('Kein WLAN-Adapter über sysfs gefunden.', 'warning')]));
+      airDropCapabilities.replaceChildren(...result.capabilities.map(line => airDropRow(line)));
+      airDropDriverDetails.hidden = !result.capabilities.length;
+      airDropNpcap.replaceChildren(
+        airDropRow(result.awdlActive ? 'AWDL-Schnittstelle awdl0 aktiv.' : 'AWDL derzeit ausgeschaltet.', result.awdlActive ? 'ok' : 'warning'),
+        airDropRow(result.legacyAvailable ? 'Angepasster iOS-10-Client gefunden.' : 'Standard-Owly-Client.', result.installed ? 'ok' : 'warning'),
+        ...result.notes.map(line => airDropRow(line, 'warning')));
+      airDropStatus.textContent = result.message;
+      airDropResults.hidden = false;
+      return;
+    }
+    document.querySelector('#airdrop-npcap-heading').textContent = 'Npcap und Mitschnitt';
     const readiness = [airDropRow('OpenDrop hat noch keinen AWDL-Empfang implementiert.', 'blocked')];
     if (result.state === 'monitor-unavailable')
       readiness.push(airDropRow('Der WLAN-Adapter meldet keinen Monitor-Modus.', 'blocked'));

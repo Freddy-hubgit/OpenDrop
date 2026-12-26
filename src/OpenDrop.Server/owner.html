@@ -10,6 +10,7 @@
   <script src="/settings.js" defer></script>
   <script src="/owner.js" defer></script>
   <script src="/nearby.js" defer></script>
+  <script src="/airdrop.js" defer></script>
   <script src="/requests.js" defer></script>
   <script type="module" src="/online.js"></script>
 </head>
@@ -84,13 +85,15 @@
       <section id="devices-view" aria-labelledby="nearby-heading" hidden>
         <h1 id="nearby-heading" tabindex="-1">Geräte in der Nähe</h1>
         <section class="card nearby-card" aria-labelledby="opendrop-nearby-heading">
-          <h2 id="opendrop-nearby-heading">OpenDrop-Geräte</h2>
-          <div class="actions">
-            <label class="visibility"><input id="visible" type="checkbox"> Im WLAN sichtbar</label>
-            <button id="opendrop-refresh" type="button">OpenDrop-Liste aktualisieren</button>
-          </div>
-          <p id="discovery-status" role="status">Schalte die Sichtbarkeit auf beiden Geräten ein.</p>
-          <ul id="nearby-devices"></ul>
+          <header class="protocol-header">
+            <div class="protocol-title"><div><h2 id="opendrop-nearby-heading">OpenDrop</h2><p>Computer im gleichen WLAN</p></div></div>
+            <div class="protocol-actions">
+              <button id="visible" class="protocol-toggle" type="button" aria-pressed="false" disabled>Aktivieren</button>
+              <button id="opendrop-refresh" type="button" disabled>Aktualisieren</button>
+            </div>
+          </header>
+          <p id="discovery-status" role="status">Ausgeschaltet · aktiviere OpenDrop für die Suche.</p>
+          <ul id="nearby-devices" class="device-list"></ul>
           <form id="connect-peer" hidden>
             <label for="peer-invite">Einladung von <span id="peer-name"></span></label>
             <input id="peer-invite" type="url" required placeholder="HTTPS-Einladungslink">
@@ -102,7 +105,7 @@
             <p id="status" role="status">Einladung wird geladen …</p>
             <div class="actions">
               <button id="copy-invite" type="button" hidden>Einladungslink kopieren</button>
-              <a id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
+              <a class="button-link" id="invite" target="_blank" rel="noopener noreferrer" hidden>Einladung öffnen</a>
               <button id="renew-invite" class="secondary-button" type="button">Einladung erneuern</button>
             </div>
             <p id="copy-status" role="status"></p>
@@ -110,11 +113,14 @@
           </details>
         </section>
         <section class="card folder-card nearby-card" aria-labelledby="quick-share-nearby-heading">
-          <h2 id="quick-share-nearby-heading">Quick-Share-Geräte</h2>
-          <div class="actions">
-            <button id="quick-share-toggle" type="button" aria-pressed="false" disabled hidden>Quick Share</button>
-          </div>
-          <p id="quick-share-status" role="status" hidden></p>
+          <header class="protocol-header">
+            <div class="protocol-title"><div><h2 id="quick-share-nearby-heading">Quick Share</h2><p>Android und kompatible Geräte</p></div></div>
+            <div class="protocol-actions">
+              <button id="quick-share-toggle" class="protocol-toggle" type="button" aria-pressed="false" disabled>Aktivieren</button>
+              <button id="quick-share-refresh" type="button" disabled>Aktualisieren</button>
+            </div>
+          </header>
+          <p id="quick-share-status" role="status">Quick Share wird geprüft …</p>
           <div id="explorer-send" hidden>
             <p id="explorer-send-file" role="status"></p>
             <p>Öffne Quick Share im Empfangsmodus am Zielgerät und wähle es hier aus.</p>
@@ -125,34 +131,43 @@
               <p id="quick-share-send-pin" hidden><span>PIN</span> <strong></strong></p>
               <p id="quick-share-send-state" role="status"></p>
             </div>
-            <button type="button" id="quick-share-refresh" disabled>Quick-Share-Liste aktualisieren</button>
             <aside id="quick-share-hint" aria-labelledby="quick-share-hint-heading" hidden>
               <h3 id="quick-share-hint-heading">So findest du dein Handy</h3>
               <ol>
                 <li>Verbinde Laptop und Handy mit demselben WLAN.</li>
                 <li>Öffne am entsperrten Handy <strong>Quick Share → Empfangen</strong> und lass die Seite geöffnet.</li>
-                <li>Klicke hier auf <strong>Quick-Share-Liste aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
+                <li>Klicke hier auf <strong>Aktualisieren</strong>. Wähle dein Handy und vergleiche die PIN auf beiden Geräten, bevor du bestätigst.</li>
               </ol>
             </aside>
             <p id="quick-share-refresh-state" role="status"></p>
-            <ul id="quick-share-peers"></ul>
+            <ul id="quick-share-peers" class="device-list"></ul>
             <details id="quick-share-unnamed" hidden>
               <summary>Geräte ohne öffentlichen Namen</summary>
               <p>Die Kurzkennung hilft beim Vergleichen innerhalb dieser Suche.</p>
-              <ul id="quick-share-unnamed-peers"></ul>
+              <ul id="quick-share-unnamed-peers" class="device-list"></ul>
             </details>
           </div>
         </section>
-        <div class="card folder-card">
-          <label for="quick-mode">Sichtbarkeit über das Quickmenü</label>
-          <select id="quick-mode" disabled>
-            <option value="friends">Nur Freunde</option>
-            <option value="lan">Geräte im WLAN</option>
-          </select>
-          <label><input type="checkbox" id="quick-tile" disabled> OpenDrop-Kachel im Quickmenü anzeigen</label>
-          <p>Erfordert die Windhawk-Mod ab Version 0.24.</p>
-          <p id="quick-mode-status" role="status"></p>
-        </div>
+        <section class="card nearby-card" aria-labelledby="airdrop-nearby-heading">
+          <header class="protocol-header">
+            <div class="protocol-title"><div><h2 id="airdrop-nearby-heading">AirDrop</h2><p>iPhone, iPad und Mac</p></div></div>
+            <div class="protocol-actions">
+              <button id="airdrop-toggle" class="protocol-toggle" type="button" aria-pressed="false" disabled>Aktivieren</button>
+              <button id="airdrop-refresh" type="button" disabled>Aktualisieren</button>
+            </div>
+          </header>
+          <p id="airdrop-live-status" role="status">AirDrop wird geprüft …</p>
+          <p id="airdrop-scan-status" role="status"></p>
+          <div id="airdrop-transfer" class="transfer-panel" hidden>
+            <p id="airdrop-send-state" role="status"></p>
+            <progress id="airdrop-progress" max="100" value="0" hidden aria-label="Übertragungsfortschritt"></progress>
+          </div>
+          <ul id="airdrop-peers" class="device-list"></ul>
+          <div class="actions" id="airdrop-help" hidden>
+            <button type="button" id="airdrop-go-diagnosis">Diagnose öffnen</button>
+          </div>
+        </section>
+
       </section>
       <section id="friends-view" aria-labelledby="friends-heading" hidden>
         <h1 id="friends-heading" tabindex="-1">Freunde</h1>
@@ -196,6 +211,27 @@
       <section id="settings-view" aria-labelledby="settings-heading" hidden>
         <h1 id="settings-heading" tabindex="-1">Einstellungen</h1>
         <div class="settings-grid">
+          <div class="card" id="settings-airdrop-card" hidden>
+            <h2>AirDrop · ältere Apple-Geräte</h2>
+            <form id="airdrop-legacy-form">
+              <label class="visibility"><input type="checkbox" id="airdrop-legacy-enabled"> iOS-10-Kompatibilität verwenden</label>
+              <label for="airdrop-legacy-pin">SHA-256-Zertifikatfingerabdruck (optional, für alte Geräte beim Senden)</label>
+              <input id="airdrop-legacy-pin" type="text" autocomplete="off" spellcheck="false" maxlength="95" placeholder="64 Hexadezimalzeichen">
+              <p>Nur mit deinem angepassten Owly-Build. Hinterlege ausschließlich das Zertifikat eines eigenen, geprüften Geräts.</p>
+              <div class="actions"><button type="submit">Speichern</button></div>
+              <p id="airdrop-legacy-status" role="status"></p>
+            </form>
+          </div>
+        <div id="windows-quick-menu" class="card" hidden>
+          <label for="quick-mode">Sichtbarkeit über das Quickmenü</label>
+          <select id="quick-mode" disabled>
+            <option value="friends">Nur Freunde</option>
+            <option value="lan">Geräte im WLAN</option>
+          </select>
+          <label><input type="checkbox" id="quick-tile" disabled> OpenDrop-Kachel im Quickmenü anzeigen</label>
+          <p>Erfordert die Windhawk-Mod ab Version 0.24.</p>
+          <p id="quick-mode-status" role="status"></p>
+        </div>
           <div class="card">
             <h2>Empfangsordner</h2>
             <p id="settings-folder-path" class="settings-path"></p>
@@ -212,7 +248,7 @@
           <div class="card" id="settings-browser-card">
             <h2>Handy-Browser im WLAN</h2>
             <p id="settings-browser-status" role="status"></p>
-            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend „Im WLAN sichtbar“ und kopiere den Einladungslink unter „Geräte in der Nähe → Lokale Einladung“.</p>
+            <p>Installiere das Stammzertifikat auf Android oder das OpenDrop-Profil auf dem iPhone. Aktiviere auf dem Laptop anschließend OpenDrop unter „Geräte in der Nähe“ und kopiere den Einladungslink unter „Geräte in der Nähe → Lokale Einladung“.</p>
             <div class="actions">
               <button id="settings-browser-https" type="button" disabled>Lokales HTTPS einrichten</button>
               <button id="settings-browser-certificates" class="secondary-button" type="button" disabled>Zertifikatsdateien öffnen</button>

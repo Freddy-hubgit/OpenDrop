@@ -90,6 +90,7 @@ jobs:
           cp -a quickshare-build/dist/OpenDrop.QuickShare dist/linux-x64/quickshare
           dist/linux-x64/OpenDrop.Server --update-target | python -c 'import json,sys; d=json.load(sys.stdin); assert d["AssetName"] == "OpenDrop-Linux-linux-x64.tar.gz"'
           bash tools/test-linux-package.sh dist/linux-x64 "$version"
+          python tests/test_airdrop_integration.py dist/linux-x64/OpenDrop.Server
           tar -C dist/linux-x64 -czf OpenDrop-Linux-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         with:

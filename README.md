@@ -219,3 +219,10 @@ Start schließt der Launcher das Fenster, bei einem Fehler bleibt die Diagnose
 sichtbar. Bei einer erstmaligen Installation in `~/.local/share/opendrop/dev-server`
 kann die Verknüpfung aus einer Python-Umgebung mit PySide6 erstellt werden:
 `python ~/.local/share/opendrop/dev-server/update-linux.py --install-desktop`.
+
+
+### AirDrop unter Linux (Owly)
+
+In **Geräte in der Nähe → AirDrop** aktivieren und am entsperrten Apple-Gerät AirDrop für alle einschalten. **Aktualisieren** sucht nach Empfängern; **Senden** öffnet die Dateiauswahl. Eingehende Anfragen müssen in OpenDrop bestätigt werden. In den Übertragungen erscheinen gespeicherte Dateien und erfolgreich gesendete Dateien. Vor einem Update AirDrop deaktivieren.
+
+Voraussetzung ist ein separat installiertes, funktionsfähiges `owly`/`owlyd` (0.5.0 CLI) mit berechtigtem Funkzugang. `~/.local/bin/owly-ios10` wird bevorzugt, wenn es vorhanden ist. Die vorhandenen Treiber- und Funk-Einstellungen bleiben unverändert. Kein `sudo` aus der App. Die App liefert weder den WLAN-Treiber noch den gepatchten iOS-10-Client mit. Unter Einstellungen kann dessen BLE-v1-Kompatibilität aktiviert und der zuvor separat bestätigte SHA-256-Fingerabdruck eines eigenen Altgeräts eingetragen werden. Die TLS-Prüfung wird nicht pauschal deaktiviert. Ohne passende Hardware oder auf Windows bleibt die Diagnose verfügbar. Für die WLAN-Diagnose unter Linux wird `owly doctor` genutzt.

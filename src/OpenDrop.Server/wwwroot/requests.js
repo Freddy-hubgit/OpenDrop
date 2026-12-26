@@ -3,6 +3,7 @@ const requestText = document.querySelector('#incoming-text');
 const transferStatus = document.querySelector('#request-status');
 let incomingId;
 let isQuickShare = false;
+let isAirDrop = false;
 const incomingTitle = document.querySelector('#incoming-title');
 const friendOffer = document.querySelector('#friend-offer');
 const friendOfferLabel = document.querySelector('#friend-offer-label');
@@ -70,19 +71,26 @@ async function pollIncoming() {
     try {
       const quick = await fetch('/owner/quick-share/request').then(response =>
         response.ok ? response.json() : null).catch(() => null);
-      const requests = quick?.request ? [] : await connectionApi('/owner/requests');
-      const request = quick?.request ?? requests.find(item => item.id === incomingId) ?? requests[0];
+      const air = await fetch('/owner/airdrop/live').then(response =>
+        response.ok ? response.json() : null).catch(() => null);
+      const requests = quick?.request || air?.request ? [] : await connectionApi('/owner/requests');
+      const request = air?.request ?? quick?.request ?? requests.find(item => item.id === incomingId) ?? requests[0];
       if (asking) { setTimeout(pollIncoming, 1000); return; }
-      isQuickShare = Boolean(quick?.request);
-      incomingTitle.textContent = isQuickShare ? 'Quick-Share-Anfrage' : 'Verbindungsanfrage';
+      isAirDrop = Boolean(air?.request);
+      isQuickShare = !isAirDrop && Boolean(quick?.request);
+      incomingTitle.textContent = isAirDrop ? 'AirDrop-Anfrage' : isQuickShare ? 'Quick-Share-Anfrage' : 'Verbindungsanfrage';
       if (!request) {
         if (requestDialog.open) requestDialog.close();
         incomingId = undefined;
       } else {
         if (incomingId !== request.id) friendOffer.checked = false;
-        friendOfferLabel.hidden = isQuickShare || !request.addFriend;
+        friendOfferLabel.hidden = isAirDrop || isQuickShare || !request.addFriend;
         incomingId = request.id;
-        requestText.textContent = isQuickShare
+        requestText.textContent = isAirDrop
+          ? request.sender + ' möchte senden: ' + request.files.join(', ') +
+            '. Nur annehmen, wenn du den Absender erwartest. Anfrage läuft in ' +
+            Math.max(0, Math.ceil((Date.parse(request.expiresAt) - Date.now()) / 1000)) + ' s ab.'
+          : isQuickShare
           ? request.sender + ' möchte „' + request.name + '“ (' + request.size.toLocaleString('de-DE') +
             ' Byte) senden. Bestätige nur, wenn beide Geräte den PIN ' + request.pin + ' anzeigen.'
           : request.name + ' möchte sich verbinden. Vergleicht den Code ' +
@@ -90,7 +98,7 @@ async function pollIncoming() {
             (request.addFriend ? ' Das Gerät möchte außerdem als Freund gespeichert werden.' : '');
         if (!requestDialog.open) {
           requestDialog.showModal();
-          if (isQuickShare) document.querySelector('#request-decline').focus();
+          if (isAirDrop || isQuickShare) document.querySelector('#request-decline').focus();
         }
       }
     } catch { }
@@ -102,6 +110,17 @@ async function respond(accept) {
   if (!incomingId || asking) return;
   asking = true;
   try {
+    if (isAirDrop) {
+      const response = await fetch('/owner/airdrop/request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OpenDrop-UI': 'nearby' },
+        body: JSON.stringify({ id: incomingId, accept })
+      });
+      transferStatus.textContent = !response.ok ? 'Die AirDrop-Anfrage ist abgelaufen.'
+        : accept ? 'AirDrop-Übertragung angenommen.' : 'AirDrop-Anfrage abgelehnt.';
+      incomingId = undefined;
+      requestDialog.close();
+      return;
+    }
     if (isQuickShare) {
       const result = await connectionApi('/owner/quick-share/request', { id: incomingId, accept });
       transferStatus.textContent = !result.applied ? 'Die Quick-Share-Anfrage ist abgelaufen.'

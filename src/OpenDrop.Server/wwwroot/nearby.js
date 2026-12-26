@@ -73,7 +73,10 @@ quickTile.addEventListener('change', async () => {
     quickModeStatus.textContent = 'Die Kachel-Einstellung konnte nicht gespeichert werden.';
   }
 });
-loadQuickMode();
+if (desktopSend) {
+  document.querySelector("#windows-quick-menu").hidden = false;
+  loadQuickMode();
+}
 
 function draw({ visible: active, friendsVisible: friendsActive, error, devices: peers, friends }) {
   friendsVisible.checked = friendsActive;
@@ -94,8 +97,11 @@ function draw({ visible: active, friendsVisible: friendsActive, error, devices: 
       return row;
     }));
   }
-  visible.checked = active;
-  discoveryStatus.textContent = !active && !friendsActive ? 'Schalte die Sichtbarkeit auf beiden Geräten ein.'
+  visible.setAttribute('aria-pressed', String(active));
+  visible.textContent = active ? 'Deaktivieren' : 'Aktivieren';
+  visible.disabled = updating;
+  document.querySelector('#opendrop-refresh').disabled = !active && !friendsActive;
+  discoveryStatus.textContent = !active && !friendsActive ? 'Ausgeschaltet · aktiviere OpenDrop für die Suche.'
     : error ?? (peers.length ? '' : 'Suche nach OpenDrop-Geräten im gleichen WLAN …');
   if (selected && !peers.some(peer => peer.address === selected.address && peer.origin === selected.origin)) {
     selected = null;
@@ -315,10 +321,10 @@ function selectQuickShareFile(peer) {
 function renderQuickShare({ enabled, status, peers, sending, browserSend, fastInitiation: fastState }) {
   const quickShare = document.querySelector('#quick-share-status');
   quickShare.textContent = 'Quick Share · ' +
-    (enabled && status === 'Aus' ? 'Wartet auf „Im WLAN sichtbar“' : status);
+    (enabled && status === 'Aus' ? 'Wartet auf aktiviertes OpenDrop im WLAN' : status);
   const available = Boolean(window.chrome?.webview || browserSend);
-  quickShareToggle.hidden = !available;
-  quickShareToggle.disabled = quickShareChanging;
+  quickShareToggle.disabled = !available || quickShareChanging;
+  quickShareToggle.textContent = enabled ? 'Deaktivieren' : 'Aktivieren';
   quickShareToggle.setAttribute('aria-pressed', String(enabled));
   quickShare.hidden = false;
   const hidden = !enabled || !available;
@@ -326,7 +332,7 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend, fastIn
   fastInitiation = browserSend && typeof fastState === 'string' ? fastState : 'unsupported';
   quickShareReady = !hidden && status === 'Im WLAN angekündigt';
   syncFastSearchView();
-  if (hidden) return;
+  if (hidden) { quickRefresh.disabled = true; return; }
   const busy = quickBrowserUploading || sending?.state === 'connecting' || sending?.state === 'pin';
   quickPeers = peers;
   quickRefresh.disabled = refreshingQuickShare || !quickShareReady;
@@ -340,17 +346,22 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend, fastIn
       const row = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = (isNew(peer) ? 'Neu · ' : '') + 'Datei an ' + peer.name + ' senden';
+      const info = document.createElement('div');
+      const name = document.createElement('strong');
+      name.textContent = peer.name;
+      info.append(name);
+      button.textContent = 'Senden';
+      button.setAttribute('aria-label', 'Datei an ' + peer.name + ' senden');
       button.disabled = busy;
       button.onclick = () => {
         if (window.chrome?.webview) window.chrome.webview.postMessage('quick-share-send:' + peer.id);
         else if (browserSend) selectQuickShareFile(peer.id);
       };
-      row.append(button);
+      row.append(info, button);
       if (peer.learnedName) {
         const detail = document.createElement('small');
         detail.textContent = 'Name aus bestätigter Übertragung · nicht verifiziert';
-        row.append(detail);
+        info.append(detail);
       }
       return row;
     };
@@ -392,6 +403,7 @@ function renderQuickShare({ enabled, status, peers, sending, browserSend, fastIn
 async function fetchPeers(options) {
   try {
     const quickResponse = await fetch('/owner/quick-share', options);
+    if (quickResponse.status === 404) document.querySelector('#quick-share-status').textContent = 'Auf diesem System nicht verfügbar.';
     if (quickResponse.ok) {
       const data = await quickResponse.json();
       if (!quickShareChanging) renderQuickShare(data);
@@ -418,7 +430,7 @@ openDropRefresh.addEventListener('click', async () => {
   } catch {
     if (current === generation) discoveryStatus.textContent = 'Die OpenDrop-Liste konnte nicht aktualisiert werden.';
   } finally {
-    openDropRefresh.disabled = false;
+    openDropRefresh.disabled = visible.getAttribute('aria-pressed') !== 'true' && !friendsVisible.checked;
   }
 });
 
@@ -454,7 +466,7 @@ async function mutateNearby(path, payload) {
     visible.disabled = friendsVisible.disabled = false;
   }
 }
-visible.addEventListener('change', () => mutateNearby('/owner/nearby', { enabled: visible.checked }));
+visible.addEventListener('click', () => mutateNearby('/owner/nearby', { enabled: visible.getAttribute('aria-pressed') !== 'true' }));
 friendsVisible.addEventListener('change', () =>
   mutateNearby('/owner/friends/visible', { enabled: friendsVisible.checked }));
 connect.addEventListener('submit', event => {
