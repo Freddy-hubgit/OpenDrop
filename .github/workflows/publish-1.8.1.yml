@@ -1,0 +1,77 @@
+name: Publish verified OpenDrop 1.8.1
+on:
+  push:
+    branches:
+      - 'release/1.8.1'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-opendrop-1-8-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: 5b5f650467db760cd0e439b5513a9a74db662448
+      SOURCE_RUN: '51882338096'
+      RELEASE_TAG: v1.8.1
+    steps:
+      - name: Verify the tested source
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > tested-run.json
+          python - <<'PY'
+          import json, os
+          with open("tested-run.json") as f:
+              d = json.load(f)
+          assert d["head_sha"] == os.environ["SOURCE_SHA"]
+          assert d["head_branch"] == "update/1.8.1-linux-app-updater"
+          assert d["conclusion"] == "success"
+          assert d["status"] == "completed"
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51882338096
+          pattern: '*-packages'
+          merge-multiple: true
+      - name: Generate the platform-specific update manifest
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          names = ["OpenDrop-Windows-win-x64.zip", "OpenDrop-Windows-win-arm64.zip", "OpenDrop-Linux-linux-x64.tar.gz"]
+          assets = []
+          for name in names:
+              p = Path(name)
+              assert p.is_file() and p.stat().st_size > 0
+              with p.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": os.environ["RELEASE_TAG"], "assets": assets}))
+          PY
+      - name: Publish the tested commit and packages
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > release-notes.md <<'NOTES'
+          ## Update-Installation direkt in OpenDrop (Linux)
+          - Einstellungen: Updates prüfen, herunterladen, SHA-256 validieren und installieren.
+          - Paket wird vor dem Herunterfahren vorbereitet; alte Installation wird gesichert.
+          - Automatischer Neustart über die bestehende opendrop.desktop-Verknüpfung, sofern vorhanden.
+          - Windows behält seinen bisherigen Updater. Linux- und Windows-Pakete werden getrennt ausgewählt.
+          - Für den Wechsel von Version 1.8.0 auf 1.8.1 ist der Konsolen-Updater noch einmal notwendig.
+          
+          Beide Plattform-Builds und automatisierte Installations- und Regressionstests waren erfolgreich. Der Neustart wurde simuliert; der abschließende Test mit dem echten Ubuntu-Desktop steht noch aus.
+          NOTES
+          gh release create "$RELEASE_TAG" --target "$SOURCE_SHA" --title "OpenDrop 1.8.1 – Linux-App-Updater" --notes-file release-notes.md --latest OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json
