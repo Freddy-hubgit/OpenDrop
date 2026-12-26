@@ -16,8 +16,13 @@ signal.signal(signal.SIGINT,lambda *a:sys.exit(0))
 args=sys.argv[1:]
 if args==['doctor']:
  print('station   mock0 (mock), tested')
+ print('mode      shared')
+ print('channels  6 ok, 44 ok, 149 ok')
  print('ready')
 elif args==['radio','up']:
+ if Path(os.environ['HOME'],'channel-test').exists() and Path(os.environ['HOME'],'profile').read_text()!='temporary':
+  log('owly: Your Wi-Fi network is on 5240 MHz, but AirDrop can only share channel 6, 44 or 149 with it.')
+  sys.exit(1)
  log('awdl0 is up: fe80::1%awdl0 (02:00:00:00:00:01). Ctrl-C takes it down.')
  while True: time.sleep(.2)
 elif args==['radio','peers']:
@@ -43,6 +48,51 @@ elif args[0]=='send':
 else: sys.exit(1)
 """
 
+NMCLI = r"""#!/usr/bin/env python3
+import sys,os
+from pathlib import Path
+root=Path(os.environ['HOME'])
+active=root/'profile'
+name=root/'temporary-name'
+args=sys.argv[1:]
+original='11111111-1111-1111-1111-111111111111'
+temporary='22222222-2222-2222-2222-222222222222'
+assert args[:5]==['--wait','20','--terse','--escape','yes'],args
+args=args[5:]
+with (root/'nmcli.log').open('a') as f: f.write(repr(args)+'\n')
+if args[:2]==['--fields','IN-USE,SSID,BSSID,CHAN,SIGNAL,SECURITY']:
+ assert args[2:7]==['device','wifi','list','ifname','mock0']
+ current=active.read_text()
+ print(('' if current=='temporary' else '*')+r':Mesh\:Test:AA\:BB\:CC\:DD\:EE\:48:48:80:WPA2')
+ if not (root/'no-candidate').exists():
+  print(('*' if current=='temporary' else '')+r':Mesh\:Test:AA\:BB\:CC\:DD\:EE\:06:6:75:WPA2')
+  print(r':Mesh\:Test:AA\:BB\:CC\:DD\:EE\:44:44:50:WPA2')
+  print(r':Other:AA\:BB\:CC\:DD\:EE\:07:6:99:WPA2')
+  print(r':Mesh\:Test:AA\:BB\:CC\:DD\:EE\:08:6:99:--')
+elif args==['--fields','UUID,DEVICE','connection','show','--active']:
+ print((temporary if active.read_text()=='temporary' else original)+':mock0')
+elif args[:4]==['connection','clone','--temporary','uuid']:
+ assert args[4]==original and args[5].startswith('OpenDrop-AirDrop-')
+ name.write_text(args[5])
+elif args[:4]==['connection','modify','--temporary','id']:
+ assert args[4]==name.read_text() and args[-2:]==['802-11-wireless.bssid','AA:BB:CC:DD:EE:06']
+ assert ['connection.autoconnect','no']==args[5:7]
+elif args[:3]==['connection','up','id']:
+ assert args[3]==name.read_text() and args[4:]==['ifname','mock0','ap','AA:BB:CC:DD:EE:06']
+ active.write_text('temporary')
+ if (root/'activation-fails').exists(): sys.exit(2)
+elif args[:3]==['connection','up','uuid']:
+ assert args[3:]==[original,'ifname','mock0']
+ active.write_text('original')
+elif args[:4]==['--get-values','connection.uuid','connection','show']:
+ assert args[4:]==['id',name.read_text()]
+ print(temporary)
+elif args==['connection','delete','uuid',temporary]:
+ assert active.read_text()=='original'
+ name.unlink()
+else: raise AssertionError(args)
+"""
+
 server = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -50,10 +100,14 @@ with tempfile.TemporaryDirectory() as tmp:
     mock.parent.mkdir(parents=True)
     mock.write_text(MOCK)
     mock.chmod(0o755)
+    nmcli = mock.parent / "nmcli"
+    nmcli.write_text(NMCLI)
+    nmcli.chmod(0o755)
+    (root/"profile").write_text("original")
     inbox = root / "inbox"
     inbox.mkdir()
     env = dict(os.environ, HOME=tmp, XDG_STATE_HOME=tmp, XDG_DATA_HOME=tmp,
-               OpenDrop__Port="5197", OpenDrop__Inbox=str(inbox), OpenDrop__FriendDirectory=str(root/"config"))
+               PATH=str(mock.parent)+os.pathsep+os.environ["PATH"], OpenDrop__Port="5197", OpenDrop__Inbox=str(inbox), OpenDrop__FriendDirectory=str(root/"config"))
     url = "http://127.0.0.1:5197"
     def api(path, body=None, raw=None):
         headers = {"X-OpenDrop-UI":"nearby"}
@@ -94,6 +148,28 @@ with tempfile.TemporaryDirectory() as tmp:
             wait(live,lambda s:s["sendStatus"]=="Datei gesendet.")
             api("/owner/airdrop/enabled",{"enabled":False})
             wait(live,lambda s:not s["enabled"] and not s["stopping"])
+            (root/"channel-test").touch()
+            api("/owner/airdrop/enabled",{"enabled":True})
+            wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
+            api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
+            wait(live,lambda s:s["ready"] and "Kanal 6" in s["status"])
+            assert (root/"profile").read_text()=="temporary"
+            api("/owner/airdrop/enabled",{"enabled":False})
+            wait(live,lambda s:not s["enabled"] and not s["stopping"])
+            assert (root/"profile").read_text()=="original" and not (root/"temporary-name").exists()
+            # No compatible access point: never modify the profile.
+            (root/"no-candidate").touch()
+            api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
+            wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
+            assert "Kein geeigneter Zugangspunkt" in api(live)["status"]
+            assert not (root/"temporary-name").exists()
+            (root/"no-candidate").unlink()
+            # Activation can fail after Wi-Fi has already moved: rollback.
+            (root/"activation-fails").touch()
+            api("/owner/airdrop/enabled",{"enabled":True,"autoChannel":True})
+            wait(live,lambda s:not s["enabled"] and not s["stopping"] and s["channelSwitchSuggested"])
+            assert (root/"profile").read_text()=="original" and not (root/"temporary-name").exists()
+            print("AirDrop automatic Wi-Fi channel: same SSID/security, channel 6, restoration, no candidate, activation failure passed")
             print("AirDrop integration: radio, discovery, confirmation, receive, send, shutdown passed")
         except Exception:
             log.seek(0)

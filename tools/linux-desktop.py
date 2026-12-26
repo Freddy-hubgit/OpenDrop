@@ -86,6 +86,7 @@ class OpenDropWindow(QMainWindow):
 
     def server_finished(self, exit_code, exit_status):
         if self.closing:
+            self.close()
             return
         if normal_shutdown(self.ready, exit_code, exit_status):
             self.close()
@@ -94,13 +95,20 @@ class OpenDropWindow(QMainWindow):
         self.show_status(f"Server beendet (Code {exit_code}).\n\n" + self.output[-5000:])
 
     def closeEvent(self, event):
+        if self.server.state() == QProcess.ProcessState.NotRunning:
+            event.accept()
+            return
+        event.ignore()
+        if self.closing:
+            return
         self.closing = True
-        if self.server.state() != QProcess.ProcessState.NotRunning:
-            self.server.terminate()
-            if not self.server.waitForFinished(4000):
-                self.server.kill()
-                self.server.waitForFinished(2000)
-        event.accept()
+        self.show_status("OpenDrop wird beendet … Die WLAN-Verbindung wird gegebenenfalls wiederhergestellt.")
+        self.server.terminate()
+        QTimer.singleShot(100000, self.force_shutdown_if_needed)
+
+    def force_shutdown_if_needed(self):
+        if self.closing and self.server.state() != QProcess.ProcessState.NotRunning:
+            self.server.kill()
 
 
 if __name__ == "__main__":
@@ -112,3 +120,4 @@ if __name__ == "__main__":
     window = OpenDropWindow()
     window.showMaximized()
     sys.exit(app.exec())
+

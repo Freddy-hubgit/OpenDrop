@@ -3,6 +3,7 @@
   const headers = { 'X-OpenDrop-UI': 'nearby' };
   const toggle = el('airdrop-toggle');
   const refresh = el('airdrop-refresh');
+  const autoChannel = el('airdrop-auto-channel');
   const live = el('airdrop-live-status');
   const list = el('airdrop-peers');
   let state, changing = false, uploading = false, snapshot, legacyLoaded = false;
@@ -20,7 +21,12 @@
     toggle.disabled = changing || !data.available || data.stopping;
     refresh.disabled = changing || !data.ready || data.scanning || data.sending || uploading;
     el('airdrop-help').hidden = data.available && data.enabled;
-    live.textContent = data.status;
+    live.textContent = data.channelSwitchSuggested && data.status.includes('AirDrop can only share channel')
+      ? 'Der aktuelle WLAN-Kanal ist für AirDrop nicht geeignet. OpenDrop kann einen passenden Zugangspunkt suchen.'
+      : data.status;
+    autoChannel.hidden = !data.channelSwitchSuggested || data.enabled || data.stopping || !data.available;
+    autoChannel.disabled = changing;
+    el('airdrop-channel-hint').hidden = autoChannel.hidden;
     toggle.title = data.enabled ? 'AirDrop ausschalten' : 'AirDrop einschalten';
     el('airdrop-scan-status').textContent = localError || data.scanStatus ||
       (data.ready ? 'Öffne AirDrop auf dem entsperrten Apple-Gerät und aktualisiere die Liste.' : '');
@@ -81,6 +87,16 @@
       const data = await response.json();
       render(data);
     } catch { localError = 'AirDrop konnte nicht geschaltet werden.'; }
+    finally { changing = false; await load(); }
+  };
+  autoChannel.onclick = async () => {
+    if (changing || !state || state.enabled) return;
+    changing = true; localError = '';
+    autoChannel.disabled = toggle.disabled = true;
+    try {
+      const response = await post('enabled', { enabled: true, autoChannel: true });
+      render(await response.json());
+    } catch { localError = 'WLAN-Wechsel konnte nicht gestartet werden.'; }
     finally { changing = false; await load(); }
   };
   refresh.onclick = async () => {

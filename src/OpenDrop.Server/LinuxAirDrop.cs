@@ -10,7 +10,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
     private Task? sessionTask, scanTask, sendTask;
     private Process? receiver;
     private string status = "Ausgeschaltet";
-    private bool ready, pausedForUpdate;
+    private bool ready, pausedForUpdate, channelSwitchSuggested;
     internal bool IsActive { get { lock (gate) return session is not null; } }
     internal bool TryPauseForUpdate()
     {
@@ -34,7 +34,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
     internal sealed record Peer(string Id, string Name, bool Confirmed);
     internal sealed record Request(string Id, string Sender, string[] Files, DateTimeOffset ExpiresAt);
     internal sealed record LegacyOptions(bool Enabled, string Pin);
-    internal sealed record EnabledInput(bool Enabled);
+    internal sealed record EnabledInput(bool Enabled, bool AutoChannel = false);
     internal sealed record Decision(string Id, bool Accept);
 
     internal LegacyOptions Legacy()
@@ -80,7 +80,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
                 legacyAvailable = executable is not null && Path.GetFileName(executable) == "owly-ios10",
                 enabled = session is not null && !session.IsCancellationRequested,
                 stopping = session?.IsCancellationRequested == true,
-                ready, status = executable is null ? "Owly ist nicht installiert." : status,
+                ready, channelSwitchSuggested, status = executable is null ? "Owly ist nicht installiert." : status,
                 scanning = scanTask is { IsCompleted: false }, sending = sendTask is { IsCompleted: false },
                 scanStatus, sendStatus, sentBytes, totalBytes, peers,
                 request = request is { } current && current.ExpiresAt > DateTimeOffset.UtcNow ? current : null
@@ -88,7 +88,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
         }
     }
 
-    internal bool SetEnabled(bool enabled)
+    internal bool SetEnabled(bool enabled, bool autoChannel = false)
     {
         lock (gate)
         {
@@ -114,18 +114,20 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
             }
             var owner = new CancellationTokenSource();
             session = owner;
-            status = "Funkverbindung wird gestartet …";
+            status = autoChannel ? "Suche nach einem geeigneten WLAN-Zugangspunkt …" : "Funkverbindung wird gestartet …";
             peers = [];
             scanStatus = sendStatus = "";
             sentBytes = totalBytes = null;
-            sessionTask = Task.Run(() => RunSessionAsync(executable, owner));
+            sessionTask = Task.Run(() => RunSessionAsync(executable, owner, autoChannel));
             return true;
         }
     }
 
-    private async Task RunSessionAsync(string executable, CancellationTokenSource owner)
+    private async Task RunSessionAsync(string executable, CancellationTokenSource owner, bool autoChannel)
     {
         Process? radio = null, receive = null;
+        AirDropWifi? wifi = null;
+        int? wifiChannel = null;
         using var radioStop = new CancellationTokenSource();
         Task<int>? radioTask = null, receiveTask = null;
         var radioReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -136,6 +138,13 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
         {
             var options = Legacy();
             Directory.CreateDirectory(inbox);
+            if (autoChannel)
+            {
+                var choice = await AirDropWifi.PrepareAsync(executable, owner.Token);
+                wifi = choice.lease; wifiChannel = choice.channel;
+                lock (gate) status = $"WLAN auf Kanal {wifiChannel}; AirDrop wird gestartet …";
+            }
+            owner.Token.ThrowIfCancellationRequested();
             radio = OwlyProcess.Start(executable, ["radio", "up"], options);
             radioTask = OwlyProcess.ObserveAsync(radio, _ => { }, line =>
             {
@@ -158,7 +167,7 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
             if (started != receiveReady.Task) throw new InvalidOperationException(receiveError ?? radioError ?? "AirDrop-Empfang konnte nicht gestartet werden.");
             lock (gate)
             {
-                if (!owner.IsCancellationRequested) { ready = true; status = "Sichtbar · Empfang bereit"; }
+                if (!owner.IsCancellationRequested) { ready = true; channelSwitchSuggested = false; status = wifiChannel is null ? "Sichtbar · Empfang bereit" : $"Sichtbar · Empfang bereit · WLAN-Kanal {wifiChannel}"; }
             }
             await Task.WhenAny(radioTask, receiveTask);
             if (!owner.IsCancellationRequested) failure = receiveError ?? radioError ?? "AirDrop-Verbindung wurde beendet.";
@@ -191,8 +200,15 @@ internal sealed class LinuxAirDrop(string inbox, Inbox store, string configurati
                 try { await radioTask; }
                 catch (Exception error) { logger.LogDebug(error, "Owly radio cleanup"); }
             radio?.Dispose(); receive?.Dispose();
+            if (wifi is not null)
+            {
+                lock (gate) status = "Ursprüngliche WLAN-Verbindung wird wiederhergestellt …";
+                if (!await wifi.RestoreAsync()) failure = (failure is null ? "" : failure + " ") +
+                    "WLAN konnte nicht automatisch zurückgewechselt werden. Bitte wähle dein ursprüngliches WLAN.";
+            }
             lock (gate)
             {
+                channelSwitchSuggested = AirDropWifi.IsChannelConflict(failure) || (autoChannel && failure is not null);
                 receiver = null; session = null; peers = []; sender = null; offer = [];
                 scanTask = sendTask = null;
                 status = failure ?? "Ausgeschaltet";

@@ -175,6 +175,7 @@ if (quickShareAvailable)
 }
 if (OperatingSystem.IsLinux())
 {
+    builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(90));
     builder.Services.AddSingleton(sp => new LinuxAirDrop(inbox, store,
         Path.Combine(friendDirectory, "airdrop-legacy.json"), sp.GetRequiredService<ILogger<LinuxAirDrop>>()));
     builder.Services.AddHostedService<LinuxAirDrop>(sp => sp.GetRequiredService<LinuxAirDrop>());
@@ -382,7 +383,7 @@ if (OperatingSystem.IsLinux())
     app.MapPost("/owner/airdrop/enabled", (HttpContext context, LinuxAirDrop airDrop, LinuxAirDrop.EnabledInput value) =>
     {
         if (!IsOwnerAction(context)) return Results.NotFound();
-        return airDrop.SetEnabled(value.Enabled) ? Results.Ok(airDrop.Snapshot()) :
+        return airDrop.SetEnabled(value.Enabled, value.AutoChannel) ? Results.Ok(airDrop.Snapshot()) :
             Results.Conflict(airDrop.Snapshot());
     });
     app.MapPost("/owner/airdrop/refresh", (HttpContext context, LinuxAirDrop airDrop) =>
