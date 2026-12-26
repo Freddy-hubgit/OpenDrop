@@ -6,8 +6,11 @@ using System.Security.Cryptography.X509Certificates;
 internal static class PeerCertificate
 {
     public static IPAddress? FindWifiAddress() => NetworkInterface.GetAllNetworkInterfaces()
-        .Where(adapter => adapter.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 &&
-            adapter.OperationalStatus == OperationalStatus.Up)
+        .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
+            (adapter.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
+             (OperatingSystem.IsLinux() &&
+              (Directory.Exists(Path.Combine("/sys/class/net", adapter.Name, "wireless")) ||
+               Directory.Exists(Path.Combine("/sys/class/net", adapter.Name, "phy80211"))))))
         .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
         .Select(entry => entry.Address)
         .FirstOrDefault(address =>

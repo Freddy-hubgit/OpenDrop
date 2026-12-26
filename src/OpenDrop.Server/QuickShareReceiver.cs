@@ -35,10 +35,17 @@ internal sealed class QuickShareReceiver(
     private Func<bool>? showWindow;
 
     private Peer[] peers = [];
+    private string fastInitiation = OperatingSystem.IsLinux() ? "idle" : "unsupported";
     private SendState sending = new("idle", null);
+    private string? outgoingStaging;
     public object Snapshot()
     {
-        lock (requestLock) return new { enabled, status = Status, peers = IsActive ? peers : [], sending = IsActive ? sending : null };
+        lock (requestLock) return new
+        {
+            enabled, status = Status, peers = IsActive ? peers : [], sending = IsActive ? sending : null,
+            browserSend = OperatingSystem.IsLinux(),
+            fastInitiation = IsActive ? fastInitiation : (OperatingSystem.IsLinux() ? "idle" : "unsupported")
+        };
     }
 
     public bool Refresh()
@@ -57,6 +64,20 @@ internal sealed class QuickShareReceiver(
             {
                 return false;
             }
+        }
+    }
+
+    public void StopSearch()
+    {
+        lock (requestLock)
+        {
+            if (currentProcess is null || !OperatingSystem.IsLinux()) return;
+            try
+            {
+                currentProcess.StandardInput.WriteLine("STOP_SEARCH");
+                currentProcess.StandardInput.Flush();
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException) { }
         }
     }
 
@@ -87,7 +108,33 @@ internal sealed class QuickShareReceiver(
         }
     }
 
-    private sealed record Peer(string Id, string Name, bool HasPublicName);
+    // Only the local HTTP endpoint creates these private staging directories.
+    // The existing Windows file picker continues to use Send directly.
+    public bool SendStaged(string id, string path, string directory)
+    {
+        lock (requestLock)
+        {
+            if (outgoingStaging is not null || !Send(id, path)) return false;
+            outgoingStaging = directory;
+            return true;
+        }
+    }
+
+    private void ClearStaging()
+    {
+        var directory = outgoingStaging;
+        outgoingStaging = null;
+        if (directory is not null) DeleteStaging(directory);
+    }
+
+    internal static void DeleteStaging(string directory)
+    {
+        try { Directory.Delete(directory, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private sealed record Peer(string Id, string Name, bool HasPublicName, bool LearnedName = false);
     private sealed record SendState(string State, string? Pin);
     private sealed record SendEvent(string State, string? Pin, string? FileName, long? Bytes, string? Recipient);
     private sealed record ReceivedFile(string Name, long Bytes, string? Sender);
@@ -136,6 +183,11 @@ internal sealed class QuickShareReceiver(
         {
             if (currentProcess != process) return;
             if (line == "READY") status = "Im WLAN angekündigt";
+            else if (OperatingSystem.IsLinux() && line.StartsWith("FAST_INIT ", StringComparison.Ordinal))
+            {
+                var state = line[10..];
+                if (state is "idle" or "starting" or "active" or "unavailable") fastInitiation = state;
+            }
             else if (line.Length < 15000 && (line.StartsWith("PEERS ", StringComparison.Ordinal) ||
                 line.StartsWith("SEND_STATE ", StringComparison.Ordinal) ||
                 line.StartsWith("RECEIVED ", StringComparison.Ordinal)))
@@ -152,8 +204,14 @@ internal sealed class QuickShareReceiver(
                                 sending.State is "connecting" or "pin")
                                 store.RecordOutgoing(name, bytes, TransferMethod.QuickShare, update.Recipient);
                             sending = new(update.State, update.Pin);
+                            if (update.State is "sent" or "declined" or "failed" or "unavailable")
+                                ClearStaging();
                         }
-                        else sending = new("failed", null);
+                        else
+                        {
+                            sending = new("failed", null);
+                            ClearStaging();
+                        }
                     }
                     else if (JsonSerializer.Deserialize<ReceivedFile>(line[9..], Protocol) is { } file)
                         store.RecordQuickShare(file.Name, file.Bytes, file.Sender);
@@ -188,7 +246,9 @@ internal sealed class QuickShareReceiver(
             currentProcess = null;
             pending = null;
             peers = [];
+            fastInitiation = OperatingSystem.IsLinux() ? "idle" : "unsupported";
             sending = new("idle", null);
+            ClearStaging();
         }
     }
 
@@ -197,7 +257,14 @@ internal sealed class QuickShareReceiver(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var helper = Path.Combine(AppContext.BaseDirectory, "quickshare", "OpenDrop.QuickShare.exe");
+        var executable = OperatingSystem.IsWindows() ? "OpenDrop.QuickShare.exe" :
+            OperatingSystem.IsLinux() ? "OpenDrop.QuickShare" : null;
+        if (executable is null)
+        {
+            status = "Quick Share wird auf diesem Betriebssystem nicht unterstützt.";
+            return;
+        }
+        var helper = Path.Combine(AppContext.BaseDirectory, "quickshare", executable);
         if (!File.Exists(helper))
         {
             status = "Quick-Share-Empfänger fehlt in diesem Build.";

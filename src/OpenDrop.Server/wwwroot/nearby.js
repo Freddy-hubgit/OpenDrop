@@ -171,10 +171,56 @@ let quickPeers = [];
 let quickBaseline;
 let refreshingQuickShare = false;
 let quickShareReady = false;
+let quickBrowserError = '';
+let fastInitiation = 'unsupported';
+let fastViewActive = false;
+let fastRequestQueue = Promise.resolve();
+
+function postQuickSearch(action) {
+  // Serialize start and stop so a rapid view change cannot leave a late start.
+  const next = fastRequestQueue.catch(() => {}).then(async () => {
+    const response = await fetch('/owner/quick-share/' + action, {
+      method: 'POST', keepalive: action === 'stop-search',
+      headers: { 'X-OpenDrop-UI': 'nearby' }
+    });
+    if (!response.ok) throw new Error();
+  });
+  fastRequestQueue = next;
+  return next;
+}
+
+function syncFastSearchView() {
+  const active = fastInitiation !== 'unsupported' && quickShareReady &&
+    !quickShareView.hidden && !quickSharePanel.hidden && !document.hidden;
+  if (active === fastViewActive) return;
+  fastViewActive = active;
+  postQuickSearch(active ? 'refresh' : 'stop-search').catch(() => {
+    // The existing WLAN list is still usable even if Bluetooth is unavailable.
+  });
+}
+const fastSearchObserver = new MutationObserver(syncFastSearchView);
+for (const element of [quickShareView, quickSharePanel])
+  fastSearchObserver.observe(element, { attributeFilter: ['hidden'] });
+document.addEventListener('visibilitychange', syncFastSearchView);
+window.addEventListener('pagehide', () => {
+  if (!fastViewActive) return;
+  fastViewActive = false;
+  postQuickSearch('stop-search').catch(() => {});
+});
+
 
 function updateQuickListStatus() {
   if (!quickShareReady || refreshingQuickShare) return;
-  if (quickPeers.some(peer => peer.hasPublicName)) {
+  if (quickBrowserError) { quickRefreshState.textContent = quickBrowserError; return; }
+  if (fastInitiation === 'starting' || fastInitiation === 'active') {
+    quickRefreshState.textContent = 'Bluetooth- und WLAN-Suche aktiv (bis zu 45 Sekunden) …';
+    return;
+  }
+  if (fastInitiation === 'unavailable' && !quickPeers.some(peer => peer.hasPublicName || peer.learnedName)) {
+    quickRefreshState.textContent = 'Bluetooth-Suche nicht verfügbar. WLAN-Suche bleibt aktiv.';
+    return;
+  }
+  if (quickPeers.some(peer => peer.hasPublicName || peer.learnedName)) {
     quickRefreshState.textContent = '';
   } else {
     quickRefreshState.textContent = quickPeers.length
@@ -184,16 +230,13 @@ function updateQuickListStatus() {
 }
 
 quickRefresh.addEventListener('click', async () => {
+  quickBrowserError = '';
   refreshingQuickShare = true;
   quickRefresh.disabled = true;
   quickBaseline = new Map(quickPeers.map(peer => [peer.id, peer.name]));
   quickRefreshState.textContent = 'Suche nach Quick-Share-Geräten …';
   try {
-    const response = await fetch('/owner/quick-share/refresh', {
-      method: 'POST',
-      headers: { 'X-OpenDrop-UI': 'nearby' }
-    });
-    if (!response.ok) throw new Error();
+    await postQuickSearch('refresh');
     await new Promise(resolve => setTimeout(resolve, 6500));
     const status = await fetch('/owner/quick-share');
     if (!status.ok) throw new Error();
@@ -229,22 +272,65 @@ quickShareToggle.addEventListener('click', async () => {
   }
 });
 
-function renderQuickShare({ enabled, status, peers, sending }) {
+let quickBrowserUploading = false;
+
+function selectQuickShareFile(peer) {
+  if (quickBrowserUploading) return;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file || quickBrowserUploading) return;
+    quickBrowserError = '';
+    if (file.size > 100 * 1024 * 1024) {
+      quickBrowserError = 'Maximal 100 MiB pro Datei.';
+      quickRefreshState.textContent = quickBrowserError;
+      return;
+    }
+    quickBrowserUploading = true;
+    const indicator = document.querySelector('#quick-share-transfer');
+    const status = document.querySelector('#quick-share-send-state');
+    indicator.hidden = false;
+    status.textContent = 'Datei wird zum Senden vorbereitet …';
+    try {
+      const query = new URLSearchParams({ peer, name: file.name });
+      const response = await fetch('/owner/quick-share/send?' + query, {
+        method: 'POST',
+        headers: { 'X-OpenDrop-UI': 'nearby', 'Content-Type': 'application/octet-stream' },
+        body: file
+      });
+      if (!response.ok) throw new Error();
+      const state = await fetch('/owner/quick-share');
+      if (state.ok) renderQuickShare(await state.json());
+    } catch {
+      quickBrowserError = 'Datei konnte nicht zum Senden vorbereitet werden.';
+      quickRefreshState.textContent = quickBrowserError;
+    } finally {
+      quickBrowserUploading = false;
+    }
+  }, { once: true });
+  input.click();
+}
+
+function renderQuickShare({ enabled, status, peers, sending, browserSend, fastInitiation: fastState }) {
   const quickShare = document.querySelector('#quick-share-status');
   quickShare.textContent = 'Quick Share · ' +
     (enabled && status === 'Aus' ? 'Wartet auf „Im WLAN sichtbar“' : status);
-  quickShareToggle.hidden = !window.chrome?.webview;
+  const available = Boolean(window.chrome?.webview || browserSend);
+  quickShareToggle.hidden = !available;
   quickShareToggle.disabled = quickShareChanging;
   quickShareToggle.setAttribute('aria-pressed', String(enabled));
   quickShare.hidden = false;
-  const hidden = !enabled || !window.chrome?.webview;
+  const hidden = !enabled || !available;
   if (quickSharePanel.hidden !== hidden) quickSharePanel.hidden = hidden;
+  fastInitiation = browserSend && typeof fastState === 'string' ? fastState : 'unsupported';
+  quickShareReady = !hidden && status === 'Im WLAN angekündigt';
+  syncFastSearchView();
   if (hidden) return;
-  const busy = sending?.state === 'connecting' || sending?.state === 'pin';
+  const busy = quickBrowserUploading || sending?.state === 'connecting' || sending?.state === 'pin';
   quickPeers = peers;
-  quickShareReady = status === 'Im WLAN angekündigt';
   quickRefresh.disabled = refreshingQuickShare || !quickShareReady;
-  const isNew = peer => peer.hasPublicName && quickBaseline?.size > 0 &&
+  const isNew = peer => (peer.hasPublicName || peer.learnedName) && quickBaseline?.size > 0 &&
     quickBaseline.get(peer.id) !== peer.name;
   const ordered = [...peers].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) ||
     a.name.localeCompare(b.name, 'de'));
@@ -256,25 +342,34 @@ function renderQuickShare({ enabled, status, peers, sending }) {
       button.type = 'button';
       button.textContent = (isNew(peer) ? 'Neu · ' : '') + 'Datei an ' + peer.name + ' senden';
       button.disabled = busy;
-      button.onclick = () => window.chrome.webview.postMessage('quick-share-send:' + peer.id);
+      button.onclick = () => {
+        if (window.chrome?.webview) window.chrome.webview.postMessage('quick-share-send:' + peer.id);
+        else if (browserSend) selectQuickShareFile(peer.id);
+      };
       row.append(button);
+      if (peer.learnedName) {
+        const detail = document.createElement('small');
+        detail.textContent = 'Name aus bestätigter Übertragung · nicht verifiziert';
+        row.append(detail);
+      }
       return row;
     };
-    const named = ordered.filter(peer => peer.hasPublicName);
-    const unnamed = ordered.filter(peer => !peer.hasPublicName);
+    const named = ordered.filter(peer => peer.hasPublicName || peer.learnedName);
+    const unnamed = ordered.filter(peer => !peer.hasPublicName && !peer.learnedName);
     document.querySelector('#quick-share-peers').replaceChildren(...named.map(makeRow));
     const details = document.querySelector('#quick-share-unnamed');
     details.hidden = unnamed.length === 0;
     details.querySelector('summary').textContent = 'Geräte ohne öffentlichen Namen (' + unnamed.length + ')';
     document.querySelector('#quick-share-unnamed-peers').replaceChildren(...unnamed.map(makeRow));
     quickPeerSnapshot = snapshot;
-    updateQuickListStatus();
   }
+  updateQuickListStatus();
   const transfer = document.querySelector('#quick-share-transfer');
   const pin = document.querySelector('#quick-share-send-pin');
   const statusLine = document.querySelector('#quick-share-send-state');
   const code = /^\d{4}$/.test(sending?.pin ?? '') ? sending.pin : '';
-  const message = ({
+  const message = quickBrowserUploading && sending?.state !== 'connecting' && sending?.state !== 'pin'
+    ? 'Datei wird zum Senden vorbereitet …' : ({
     connecting: 'Verbindung wird aufgebaut …',
     pin: 'Vergleiche die PIN auf beiden Geräten und bestätige am Zielgerät.',
     sent: 'Datei gesendet.',

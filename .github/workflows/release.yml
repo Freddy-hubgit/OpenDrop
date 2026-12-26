@@ -1,12 +1,15 @@
-name: OpenDrop Windows release
+name: OpenDrop packages
 on:
   push:
+    branches:
+      - 'update/**'
     tags:
       - 'v*'
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,8 +30,10 @@ jobs:
       - name: Build Windows packages
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected tag vMAJOR.MINOR.PATCH' }
+          [xml]$project = Get-Content src/OpenDrop.Server/OpenDrop.Server.csproj
+          $version = $project.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match the project version' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected MAJOR.MINOR.PATCH' }
           $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           $icon = (Resolve-Path src/OpenDrop.Server/OpenDrop.ico).Path
           $launcherSource = (Resolve-Path src/OpenDrop.Launcher/Program.cs).Path
@@ -49,21 +54,70 @@ jobs:
             if ($assembly.Version -ne [version]($version + '.0')) { throw "Unexpected assembly version for $rid" }
             Compress-Archive -Path "dist/$rid/*" -DestinationPath "OpenDrop-Windows-$rid.zip"
           }
-      - name: Create public update manifest
-        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: OpenDrop-Windows-win-*.zip
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test Linux updater
+        run: python tools/test-linux-updater.py
+      - name: Build and test Quick Share
         run: |
-          $assets = foreach ($arch in @('x64', 'arm64')) {
-            $file = Get-Item "OpenDrop-Windows-win-$arch.zip"
-            @{
-              name = $file.Name
-              size = $file.Length
-              digest = 'sha256:' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            }
-          }
-          @{ tag_name = $env:GITHUB_REF_NAME; assets = @($assets) } |
-            ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 OpenDrop-update.json
+          python -m pip install zeroconf==0.154.0 cryptography==51.0.1 grpcio-tools==1.86.0 pyinstaller==6.22.3 dbus-next==0.2.3
+          python -m unittest discover -s tests -p test_fast_initiation.py
+          bash src/OpenDrop.QuickShare/Build-Receiver.sh quickshare-build
+      - name: Build Linux package
+        run: |
+          version=$(python -c 'import xml.etree.ElementTree as ET; print(ET.parse("src/OpenDrop.Server/OpenDrop.Server.csproj").findtext("./PropertyGroup/Version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
+          dotnet publish src/OpenDrop.Server -c Release -r linux-x64 --self-contained true "-p:Version=$version" -o dist/linux-x64
+          cp -a quickshare-build/dist/OpenDrop.QuickShare dist/linux-x64/quickshare
+          dist/linux-x64/OpenDrop.Server --update-target | python -c 'import json,sys; d=json.load(sys.stdin); assert d["AssetName"] == "OpenDrop-Linux-linux-x64.tar.gz"'
+          bash tools/test-linux-package.sh dist/linux-x64 "$version"
+          tar -C dist/linux-x64 -czf OpenDrop-Linux-linux-x64.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: OpenDrop-Linux-linux-x64.tar.gz
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-packages'
+          merge-multiple: true
+      - name: Create public update manifest
+        run: |
+          python - <<'PYTHON'
+          import hashlib, json, os
+          from pathlib import Path
+          names = ["OpenDrop-Windows-win-x64.zip", "OpenDrop-Windows-win-arm64.zip", "OpenDrop-Linux-linux-x64.tar.gz"]
+          assets = []
+          for name in names:
+              p = Path(name)
+              with p.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": os.environ["GITHUB_REF_NAME"], "assets": assets}))
+          PYTHON
       - name: Publish release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME --verify-tag --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-update.json
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes OpenDrop-Windows-win-x64.zip OpenDrop-Windows-win-arm64.zip OpenDrop-Linux-linux-x64.tar.gz OpenDrop-update.json

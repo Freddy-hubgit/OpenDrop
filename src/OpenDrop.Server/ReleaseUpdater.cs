@@ -17,6 +17,8 @@ internal static class ReleaseUpdater
 
     public static async Task<UpdateResult> CheckAsync(CancellationToken cancellation)
     {
+        var target = UpdateTarget.Current;
+        if (target is null) return new("Für dieses Betriebssystem oder diese Architektur gibt es kein Updatepaket.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMinutes(5));
         var token = deadline.Token;
@@ -50,8 +52,7 @@ internal static class ReleaseUpdater
             var normalized = new Version(remote.Major, remote.Minor, Math.Max(remote.Build, 0), Math.Max(remote.Revision, 0));
             if (normalized <= current) return new("OpenDrop ist aktuell.");
 
-            var architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
-            var name = $"OpenDrop-Windows-win-{architecture}.zip";
+            var name = target.AssetName;
             foreach (var asset in metadata.RootElement.GetProperty("assets").EnumerateArray())
             {
                 if (asset.GetProperty("name").GetString() != name) continue;
@@ -61,9 +62,14 @@ internal static class ReleaseUpdater
                     !digest.StartsWith("sha256:", StringComparison.Ordinal) || digest.Length != 71)
                     return new("Der Release enthält keine prüfbaren Paketdaten.");
 
+                // Linux can check the same manifest, but it never downloads or starts
+                // the Windows installer. Installation remains a separate manual step.
+                if (target.Platform == "Linux")
+                    return new($"Version {normalized.ToString(3)} für {target.Label} verfügbar. Manuell von GitHub installieren.");
+
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenDropWindows", "Updates");
                 Directory.CreateDirectory(folder);
-                var destination = Path.Combine(folder, $"OpenDrop-{normalized}-win-{architecture}.zip");
+                var destination = Path.Combine(folder, $"OpenDrop-{normalized}-{target.Rid}.zip");
                 if (File.Exists(destination))
                 {
                     await using var existing = File.OpenRead(destination);
@@ -103,7 +109,7 @@ internal static class ReleaseUpdater
                 File.Move(temp, destination, overwrite: true);
                 return new($"Update {remote} heruntergeladen: {destination}", new(destination, normalized, digest));
             }
-            return new("Der neuere Release enthält kein Paket für diesen Windows-Prozessor.");
+            return new($"Der neuere Release enthält kein Paket für {target.Label}.");
         }
         catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException
             or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

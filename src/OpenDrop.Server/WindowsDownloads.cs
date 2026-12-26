@@ -8,6 +8,7 @@ internal static class WindowsDownloads
 
     public static string GetPath()
     {
+        if (OperatingSystem.IsLinux()) return GetLinuxPath();
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Gib außerhalb von Windows einen OpenDrop:Inbox-Pfad an.");
 
@@ -28,6 +29,33 @@ internal static class WindowsDownloads
             if (initialized >= 0)
                 CoUninitialize();
         }
+    }
+
+    private static string GetLinuxPath()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("xdg-user-dir", "DOWNLOAD")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true
+            });
+            if (process is not null)
+            {
+                if (process.WaitForExit(2000) && process.ExitCode == 0)
+                {
+                    var path = process.StandardOutput.ReadToEnd().Trim();
+                    if (Path.IsPathFullyQualified(path)) folder = path;
+                }
+                else if (!process.HasExited) process.Kill();
+            }
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            // The desktop XDG utility is optional.
+        }
+        return Path.Combine(folder, "OpenDrop");
     }
 
     [DllImport("shell32.dll", ExactSpelling = true)]
