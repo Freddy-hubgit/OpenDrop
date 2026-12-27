@@ -111,7 +111,7 @@ jobs:
           path: OpenDrop-Linux-linux-x64.tar.gz
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.17-hotspot-cleanup'
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.18-windows-release'
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -133,7 +133,7 @@ jobs:
               with p.open("rb") as f:
                   digest = hashlib.file_digest(f, "sha256").hexdigest()
               assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
-          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.17"), "assets": assets}))
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.18"), "assets": assets}))
           PYTHON
       - name: Publish release
         env:
@@ -144,7 +144,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
           else
-            gh release create v1.8.17 --target "$GITHUB_SHA" --title "OpenDrop 1.8.17" --notes "Korrigiert das Beenden des Linux-Offline-Hotspots und die Wiederherstellung des vorherigen WLANs; ergänzt simulierte NetworkManager-Regressionstests." "${assets[@]}"
+            gh release create v1.8.18 --target "$GITHUB_SHA" --title "OpenDrop 1.8.18" --notes "Windows: experimenteller verschluesselter Offline-Transfer mit Wi-Fi Direct, QR-Codes und 150 MB pro Datei. Linux verwendet weiterhin NetworkManager. Praxistest der vollstaendigen Windows-Dateiuebertragung steht noch aus." "${assets[@]}"
           fi
 
 
