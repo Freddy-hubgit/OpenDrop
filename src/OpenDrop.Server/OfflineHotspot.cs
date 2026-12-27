@@ -18,10 +18,11 @@ internal sealed class OfflineHotspot : IHostedService
     private Session? current;
     private volatile bool busy;
     private WebApplication? signalServer;
+    private WindowsOfflineHotspot? windows;
     private Saved? saved;
     private FileStream? ownership;
     private string? recoveryError;
-    internal bool Active => busy || saved is not null;
+    internal bool Active => busy || saved is not null || windows is not null;
 
     internal OfflineHotspot(string directory, ILogger<OfflineHotspot> logger)
     {
@@ -45,8 +46,10 @@ internal sealed class OfflineHotspot : IHostedService
         s.Iv is { Length: 24 } && s.Ct is { Length: >= 32 and <= 65536 } &&
         s.Ct.Length % 2 == 0 && s.Iv.All(Uri.IsHexDigit) && s.Ct.All(Uri.IsHexDigit);
 
-    internal object Snapshot() => new { supported = OperatingSystem.IsLinux(), active = Active, recoveryError,
-        ready = current is not null, ssid = current?.Ssid, expires = current?.Expires };
+    internal object Snapshot() => new { supported = OperatingSystem.IsLinux() || OperatingSystem.IsWindows(),
+        platform = OperatingSystem.IsWindows() ? "Windows" : "Linux", active = Active,
+        recoveryError = recoveryError ?? (windows is { Running: false } && !busy ? "Der Windows-Hotspot wurde beendet. Bitte Sitzung beenden und neu starten." : null),
+        ready = current is not null && windows is not { Running: false }, ssid = current?.Ssid, expires = current?.Expires };
     internal IResult Config() => current is { } s
         ? Results.Ok(new { session = s.Id, secret = s.Secret, url = s.Link, hasQr = true })
         : Results.Conflict();
@@ -121,7 +124,7 @@ internal sealed class OfflineHotspot : IHostedService
 
     internal async Task<IResult> Begin(Func<bool> radioBusy)
     {
-        if (!OperatingSystem.IsLinux()) return Results.BadRequest("Automatischer Hotspot ist derzeit nur unter Linux verfügbar.");
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return Results.BadRequest("Automatischer Hotspot wird auf diesem System nicht unterstützt.");
         await gate.WaitAsync();
         try
         {
@@ -129,25 +132,34 @@ internal sealed class OfflineHotspot : IHostedService
             if (radioBusy()) return Results.Conflict("Deaktiviere zuerst AirDrop, Quick Share und OpenDrop-Sichtbarkeit.");
             busy = true;
             Own();
-            var devices = (await Run("-t", "-f", "DEVICE,TYPE,STATE", "device", "status")).Split('\n');
-            var wifi = devices.Select(x => x.Split(':')).Where(x => x.Length == 3 && x[1] == "wifi" &&
-                (x[2] is "connected" or "disconnected") && InterfaceName(x[0])).OrderByDescending(x => x[2] == "connected").FirstOrDefault();
-            if (wifi is null) throw new InvalidOperationException("Kein verfügbares WLAN-Gerät gefunden.");
-            var iface = wifi[0];
-            var old = await Run("-g", "GENERAL.CON-UUID", "device", "show", iface);
-            var original = Uuid(old) ? old : null;
-            if (original is not null && (await Run("-g", "802-11-wireless.mode", "connection", "show", "uuid", original)) == "ap")
-                throw new InvalidOperationException("Ein anderer Hotspot ist bereits aktiv.");
-            var id = Guid.NewGuid().ToString();
-            var ssid = "OpenDrop-" + RandomHex(3);
+            var ssid = (OperatingSystem.IsWindows() ? "DIRECT-OD-" : "OpenDrop-") + RandomHex(3);
             var password = RandomHex(12);
-            Save(new(iface, id, original));
-            await Run("connection", "add", "type", "wifi", "ifname", iface, "con-name", ssid, "ssid", ssid,
-                "connection.uuid", id, "connection.autoconnect", "no", "802-11-wireless.mode", "ap",
-                "802-11-wireless.band", "bg", "802-11-wireless-security.key-mgmt", "wpa-psk",
-                "802-11-wireless-security.psk", password, "ipv4.method", "shared", "ipv6.method", "disabled");
-            await Run("connection", "up", "uuid", id, "ifname", iface);
-            var ip = (await Run("-g", "IP4.ADDRESS", "device", "show", iface)).Split('\n')[0].Split('/')[0];
+            string ip;
+            if (OperatingSystem.IsWindows())
+            {
+                windows = new WindowsOfflineHotspot();
+                ip = (await windows.Start(ssid, password)).ToString();
+            }
+            else
+            {
+                var devices = (await Run("-t", "-f", "DEVICE,TYPE,STATE", "device", "status")).Split('\n');
+                var wifi = devices.Select(x => x.Split(':')).Where(x => x.Length == 3 && x[1] == "wifi" &&
+                    (x[2] is "connected" or "disconnected") && InterfaceName(x[0])).OrderByDescending(x => x[2] == "connected").FirstOrDefault();
+                if (wifi is null) throw new InvalidOperationException("Kein verfügbares WLAN-Gerät gefunden.");
+                var iface = wifi[0];
+                var old = await Run("-g", "GENERAL.CON-UUID", "device", "show", iface);
+                var original = Uuid(old) ? old : null;
+                if (original is not null && (await Run("-g", "802-11-wireless.mode", "connection", "show", "uuid", original)) == "ap")
+                    throw new InvalidOperationException("Ein anderer Hotspot ist bereits aktiv.");
+                var id = Guid.NewGuid().ToString();
+                Save(new(iface, id, original));
+                await Run("connection", "add", "type", "wifi", "ifname", iface, "con-name", ssid, "ssid", ssid,
+                    "connection.uuid", id, "connection.autoconnect", "no", "802-11-wireless.mode", "ap",
+                    "802-11-wireless.band", "bg", "802-11-wireless-security.key-mgmt", "wpa-psk",
+                    "802-11-wireless-security.psk", password, "ipv4.method", "shared", "ipv6.method", "disabled");
+                await Run("connection", "up", "uuid", id, "ifname", iface);
+                ip = (await Run("-g", "IP4.ADDRESS", "device", "show", iface)).Split('\n')[0].Split('/')[0];
+            }
             if (!IPAddress.TryParse(ip, out var address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
                 !(address.GetAddressBytes()[0] == 10 || address.GetAddressBytes()[0] == 192 && address.GetAddressBytes()[1] == 168 ||
                   address.GetAddressBytes()[0] == 172 && address.GetAddressBytes()[1] is >= 16 and <= 31)) throw new InvalidOperationException("Keine private Hotspot-Adresse.");
@@ -196,7 +208,9 @@ internal sealed class OfflineHotspot : IHostedService
         {
             logger.LogWarning("Offline-Hotspot konnte nicht gestartet werden ({Type}).", e.GetType().Name);
             try { await Cleanup(); } catch { recoveryError = "WLAN konnte nicht automatisch wiederhergestellt werden."; }
-            return Results.Problem(e is InvalidOperationException ? e.Message : "Hotspot konnte nicht eingerichtet werden. Prüfe NetworkManager und Port 5181.");
+            return Results.Problem(e is InvalidOperationException ? e.Message : OperatingSystem.IsWindows()
+                ? "Hotspot konnte nicht eingerichtet werden. Prüfe Wi-Fi Direct und Port 5181."
+                : "Hotspot konnte nicht eingerichtet werden. Prüfe NetworkManager und Port 5181.");
         }
         finally { busy = false; gate.Release(); }
     }
@@ -209,6 +223,11 @@ internal sealed class OfflineHotspot : IHostedService
             signalServer = null;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await server.StopAsync(timeout.Token); } finally { await server.DisposeAsync(); }
+        }
+        if (windows is { } hotspot)
+        {
+            await hotspot.DisposeAsync();
+            windows = null;
         }
         if (saved is { } s)
         {
@@ -236,12 +255,12 @@ internal sealed class OfflineHotspot : IHostedService
     internal async Task<IResult> End()
     {
         await gate.WaitAsync();
-        try { if (saved is not null || signalServer is not null) await Cleanup(); return Results.Ok(Snapshot()); }
+        try { if (Active || signalServer is not null || ownership is not null) await Cleanup(); return Results.Ok(Snapshot()); }
         catch { recoveryError = "WLAN konnte nicht automatisch wiederhergestellt werden. Erneut beenden oder WLAN manuell verbinden."; return Results.Problem(recoveryError); }
         finally { gate.Release(); }
     }
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (OperatingSystem.IsLinux()) await End();
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows()) await End();
     }
 }

@@ -69,15 +69,15 @@ async function init(secret){assert(isSecureContext&&crypto.subtle,'Kein sicherer
 async function laptop(){const generation=runId;const cfg=await req('/owner/offline/config');assert(runId===generation,'Einladung beendet');session=cfg.session;await init(cfg.secret);assert(runId===generation,'Einladung beendet');channel(pc.createDataChannel('test'));await pc.setLocalDescription(await pc.createOffer());await gather();assert(runId===generation,'Einladung beendet');await req('/owner/offline/offer',await seal(pc.localDescription,'offer'));assert(runId===generation,'Einladung beendet');$('invite').textContent='Mit dem Smartphone scannen. Browser-Netzwerkzugriff erlauben.';const a=document.createElement('a');a.textContent='Einladungslink kopieren/öffnen';a.href=cfg.url;$('invite').append(document.createElement('br'),a);if(cfg.hasQr){$('qr-toggle').textContent='QR-Code ausblenden';$('qr').src='/owner/offline/qr?wifi=false&t='+Date.now();$('qr-tile').hidden=false;$('qr-toggle').hidden=false;}log('Warte auf Antwort des Handys (max. 300 Sekunden).');for(let i=0;i<300;i++){assert(runId===generation,'Einladung beendet');const r=await req('/owner/offline/answer');assert(runId===generation,'Einladung beendet');if(r.answer){await pc.setRemoteDescription(await unseal(r.answer,'answer'));log('Authentifizierte Antwort angenommen.');return;}await new Promise(r=>setTimeout(r,1000));}throw Error('Keine Antwort innerhalb von 300 Sekunden');}
 async function phone(){session=params.get('id');const ip=params.get('ip');assert(/^[0-9a-f]{32}$/.test(session||''),'QR-Code fehlt oder ungültig');assert(/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)[0-9.]+$/.test(ip||'')&&ip.split('.').length===4&&ip.split('.').every(x=>/^\d{1,3}$/.test(x)&&+x<=255),'Keine private IPv4-Adresse');callback='http://'+ip+':5181';await init(params.get('k')||'');history.replaceState(null,'',location.pathname);log('Sicherer Kontext: '+isSecureContext);log('Teste lokalen HTTP-Rückkanal …');const offer=await req(callback+'/signal/'+session);log('Lokaler HTTP-Zugriff erfolgreich.');await pc.setRemoteDescription(await unseal(offer,'offer'));log('Angebot authentifiziert.');pc.ondatachannel=e=>channel(e.channel);await pc.setLocalDescription(await pc.createAnswer());await gather();await req(callback+'/signal/'+session,await seal(pc.localDescription,'answer'));log('Verschlüsselte Antwort an Laptop gesendet.');}
 if(desktop){
- let supported=false;
+ let supported=false, platform="";
  async function status(){
-  const data=await req('/owner/offline/status');supported=data.supported;
+  const data=await req('/owner/offline/status');supported=data.supported;platform=data.platform;
   $('feature').hidden=!supported;
   if(supported){$('start').disabled=data.active; $('stop').hidden=!data.active;if(data.recoveryError)$('status').textContent=data.recoveryError;else if(data.active)$('status').textContent='Hotspot aktiv. Zum erneuten Verbinden zuerst beenden.';}
  }
  async function action(path){return req('/owner/offline/'+path,{});}
  $('start').onclick=async()=>{
-  if(!supported||!confirm('OpenDrop erstellt einen temporären Hotspot. Die aktuelle WLAN-Verbindung wird getrennt und beim Beenden wiederhergestellt. Fortfahren?'))return;
+  if(!supported||!confirm(platform==='Windows'?'OpenDrop erstellt ein lokales Wi-Fi-Direct-Netz. Die bestehende WLAN-Verbindung kann bestehen bleiben; Internet wird nicht benötigt. Fortfahren?':'OpenDrop erstellt einen temporären Hotspot. Die aktuelle WLAN-Verbindung wird getrennt und beim Beenden wiederhergestellt. Fortfahren?'))return;
   $('start').disabled=true;$('status').textContent='Hotspot wird eingerichtet …';$('log').textContent='';
   const generation=++runId;
   try{
