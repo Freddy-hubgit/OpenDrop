@@ -215,11 +215,13 @@ internal sealed class OfflineHotspot : IHostedService
             // Validate ownership even when recovering after a crash.
             if (!Uuid(s.Id) || !InterfaceName(s.Interface) || s.Original is not null && !Uuid(s.Original))
                 throw new InvalidDataException();
-            await Run("-g", "connection.uuid", "connection", "show");
-            var result = await Nm("-g", "connection.id", "connection", "show", "uuid", s.Id);
-            if (result.Code == 0)
+            // The profile list uses UUID, not the per-profile property connection.uuid.
+            var profiles = (await Run("-g", "UUID", "connection", "show"))
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (profiles.Contains(s.Id, StringComparer.OrdinalIgnoreCase))
             {
-                if (!Regex.IsMatch(result.Out, @"\AOpenDrop-[0-9a-f]{6}\z")) throw new InvalidDataException();
+                var name = await Run("-g", "connection.id", "connection", "show", "uuid", s.Id);
+                if (!Regex.IsMatch(name, @"\AOpenDrop-[0-9a-f]{6}\z")) throw new InvalidDataException();
                 await Nm("connection", "down", "uuid", s.Id);
                 await Run("connection", "delete", "uuid", s.Id);
             }

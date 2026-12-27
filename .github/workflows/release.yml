@@ -92,6 +92,7 @@ jobs:
           cp -a quickshare-build/dist/OpenDrop.QuickShare dist/linux-x64/quickshare
           dist/linux-x64/OpenDrop.Server --update-target | python -c 'import json,sys; d=json.load(sys.stdin); assert d["AssetName"] == "OpenDrop-Linux-linux-x64.tar.gz"'
           bash tools/test-linux-package.sh dist/linux-x64 "$version"
+          python tests/test_offline_hotspot_cleanup.py dist/linux-x64/OpenDrop.Server
           python tests/test_airdrop_integration.py dist/linux-x64/OpenDrop.Server
           tar -C dist/linux-x64 -czf OpenDrop-Linux-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
@@ -100,7 +101,7 @@ jobs:
           path: OpenDrop-Linux-linux-x64.tar.gz
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.16-hotspot-response'
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/update/1.8.17-hotspot-cleanup'
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -122,7 +123,7 @@ jobs:
               with p.open("rb") as f:
                   digest = hashlib.file_digest(f, "sha256").hexdigest()
               assets.append({"name": name, "size": p.stat().st_size, "digest": "sha256:" + digest})
-          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.16"), "assets": assets}))
+          Path("OpenDrop-update.json").write_text(json.dumps({"tag_name": (os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v1.8.17"), "assets": assets}))
           PYTHON
       - name: Publish release
         env:
@@ -133,7 +134,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
           else
-            gh release create v1.8.16 --target "$GITHUB_SHA" --title "OpenDrop 1.8.16" --notes "Behebt leere HTTP-Antworten beim Starten und Beenden des Offline-Hotspots; ergänzt Pakettests für Statuscode und JSON-Antwort." "${assets[@]}"
+            gh release create v1.8.17 --target "$GITHUB_SHA" --title "OpenDrop 1.8.17" --notes "Korrigiert das Beenden des Linux-Offline-Hotspots und die Wiederherstellung des vorherigen WLANs; ergänzt simulierte NetworkManager-Regressionstests." "${assets[@]}"
           fi
 
 
